@@ -1,0 +1,281 @@
+"""Background workers: one thread runs scraping/enrichment jobs one at a time,
+another ticks the email sequencer and inbox checker."""
+import json
+import threading
+import time
+import traceback
+from datetime import datetime, timedelta
+
+from . import db, emailer, leads, scoring
+
+_lock = threading.Lock()
+_started = False
+
+
+class JobCtx:
+    def __init__(self, job_id):
+        self.id = job_id
+        self.added_ids = []
+        self.counts = {"found": 0, "added": 0, "merged": 0}
+        self._last_flush = 0
+
+    def log(self, msg):
+        line = f"[{datetime.now().strftime('%H:%M:%S')}] {msg}"
+        print(f"job {self.id}: {msg}")
+        j = db.q("SELECT log FROM jobs WHERE id=?", (self.id,), one=True)
+        lines = (j["log"] or "").split("\n") if j else []
+        lines = (lines + [line])[-500:]
+        db.update("jobs", self.id, {"log": "\n".join(lines).strip()})
+
+    def set_status(self, status, message=None):
+        d = {"status": status}
+        if message is not None:
+            d["message"] = message
+        cur = db.q("SELECT status FROM jobs WHERE id=?", (self.id,), one=True)
+        if cur and cur["status"] == "cancelled":
+            return
+        db.update("jobs", self.id, d)
+
+    def cancelled(self):
+        j = db.q("SELECT status FROM jobs WHERE id=?", (self.id,), one=True)
+        return not j or j["status"] == "cancelled"
+
+    def progress(self, i, total, message=None):
+        d = {"progress": i, "total": total}
+        if message:
+            d["message"] = message
+        db.update("jobs", self.id, d)
+
+    def emit(self, raw):
+        if not raw or not raw.get("name"):
+            return
+        src = raw.pop("_source", None) or "scrape"
+        self.counts["found"] += 1
+        lid, how = leads.upsert(raw, src)
+        if how == "added":
+            self.counts["added"] += 1
+            self.added_ids.append(lid)
+        elif how == "merged":
+            self.counts["merged"] += 1
+            if lid not in self.added_ids:
+                self.added_ids.append(lid)
+        db.update("jobs", self.id, dict(self.counts))
+
+
+def create_job(type_, params):
+    return db.insert("jobs", {"type": type_, "params": json.dumps(params), "status": "queued", "created_at": db.now(),
+                              "log": ""})
+
+
+# ------------------------------------------------------------------ job types
+def _places(p):
+    """Search places from job params: [{"label","city","country"}]; older jobs sent plain city names."""
+    places = []
+    for c in p.get("places") or []:
+        if isinstance(c, dict) and (c.get("label") or c.get("city")):
+            places.append({"label": c.get("label") or c.get("city"), "city": c.get("city") or c.get("label"),
+                           "country": c.get("country") or "India"})
+    for c in p.get("cities") or []:
+        if isinstance(c, str) and c.strip():
+            row = db.q("SELECT * FROM cities WHERE name=? ORDER BY country='India' DESC LIMIT 1", (c.strip(),), one=True)
+            places.append({"label": c.strip(), "city": (row or {}).get("city") or c.strip(),
+                           "country": (row or {}).get("country") or p.get("country") or "India"})
+    return places or [{"label": "", "city": None, "country": p.get("country") or "India"}]
+
+
+def _place_text(pl):
+    if not pl["label"]:
+        return ""
+    if pl["country"] == "India" or pl["country"].lower() in pl["label"].lower():
+        return pl["label"]
+    return f"{pl['label']}, {pl['country']}"
+
+
+def run_scrape(ctx, p):
+    from scrapers.browser import Browser, BrowserUnavailable
+    from scrapers.sources import SOURCES, _to_lead
+    from scrapers.enrich import enrich_lead
+    from scrapers.crosscheck import crosscheck_lead, pick_for_crosscheck
+
+    sources = [s for s in p.get("sources", []) if s in SOURCES]
+    keywords = [k for k in p.get("keywords", []) if k.strip()]
+    places = _places(p)
+    limit = int(p.get("limit", 40))
+    skip_days = int(p.get("skip_recent_days", 30))
+    combos = [(s, k, pl) for s in sources for k in keywords for pl in places]
+    ctx.log(f"Plan: {len(sources)} source(s) × {len(keywords)} keyword(s) × {len(places)} place(s) = {len(combos)} searches")
+    try:
+        with Browser(ctx) as b:
+            for i, (s, k, pl) in enumerate(combos, 1):
+                if ctx.cancelled():
+                    ctx.log("Cancelled.")
+                    return
+                c = _place_text(pl)
+                if pl["country"] != "India" and s in ("indiamart", "tradeindia", "justdial"):
+                    continue  # Indian directories only make sense for Indian cities
+                ctx.progress(i - 1, len(combos), f"{SOURCES[s].label}: “{k}” {('in ' + c) if c else ''}")
+                if skip_days:
+                    done = db.q("SELECT ran_at FROM searches_done WHERE source=? AND keyword=? AND city=?", (s, k, c), one=True)
+                    if done and done["ran_at"] > (datetime.now() - timedelta(days=skip_days)).strftime("%Y-%m-%d %H:%M:%S"):
+                        ctx.log(f"↷ skip {SOURCES[s].label} “{k}” {c} (already searched on {done['ran_at'][:10]})")
+                        continue
+                ctx.log(f"→ {SOURCES[s].label}: “{k}” {('in ' + c) if c else ''}")
+                b.place = {"label": c, "city": pl["city"], "country": pl["country"]}
+                before = ctx.counts["found"]
+                try:
+                    recs = SOURCES[s].search(b, k, c, limit) or []
+                    for r in recs:
+                        ctx.emit(_to_lead(r, s, k, *b.hint(c)) if "_source" not in r else r)
+                except Exception as e:
+                    ctx.log(f"  ! error: {str(e).splitlines()[0][:200]}")
+                got = ctx.counts["found"] - before
+                ctx.log(f"  {got} result(s) · total added {ctx.counts['added']}, merged {ctx.counts['merged']}")
+                if got:  # only remember searches that actually returned results (failed ones are retried next time)
+                    db.x("INSERT OR REPLACE INTO searches_done(source,keyword,city,ran_at,results) VALUES(?,?,?,?,?)",
+                         (s, k, c, db.now(), got))
+                db.x("UPDATE keywords SET last_run_at=? WHERE keyword=?", (db.now(), k))
+                b.pause()
+            ctx.progress(len(combos), len(combos))
+            b.place = {}
+            if p.get("enrich", True) and ctx.added_ids and not ctx.cancelled():
+                todo = [r["id"] for r in db.q(
+                    f"SELECT id FROM leads WHERE id IN ({','.join('?' * len(ctx.added_ids))}) AND enriched_at IS NULL",
+                    ctx.added_ids)]
+                ctx.log(f"Enriching {len(todo)} lead(s) from their websites…")
+                for j, lid in enumerate(todo, 1):
+                    if ctx.cancelled():
+                        return
+                    ctx.progress(j, len(todo), "Enriching from websites")
+                    try:
+                        enrich_lead(lid, b, ctx.log)
+                    except Exception as e:
+                        ctx.log(f"  ! enrich error: {e}")
+            cc = p.get("crosscheck")
+            if cc and ctx.added_ids and not ctx.cancelled():
+                cfg = {**(db.get_setting("scraper", {}) or {}), **cc}
+                todo = pick_for_crosscheck(ctx.added_ids, cfg)
+                if todo:
+                    ctx.log(f"Cross-checking the best {len(todo)} lead(s) on Indian B2B directories…")
+                for j, (lid, sites) in enumerate(todo, 1):
+                    if ctx.cancelled():
+                        return
+                    ctx.progress(j, len(todo), "Cross-checking on IndiaMART / JustDial")
+                    try:
+                        crosscheck_lead(lid, b, sites, ctx.log)
+                    except Exception as e:
+                        ctx.log(f"  ! cross-check error: {str(e).splitlines()[0][:200]}")
+    except BrowserUnavailable as e:
+        ctx.log(str(e))
+        raise
+
+
+def run_crosscheck(ctx, p):
+    from scrapers.browser import Browser
+    from scrapers.crosscheck import crosscheck_lead, pick_for_crosscheck
+    cfg = {**(db.get_setting("scraper", {}) or {}), **(p.get("options") or {}), "crosscheck_max": 10 ** 6}
+    ids = [int(i) for i in p.get("ids") or []]
+    rows = db.q(f"SELECT id FROM leads WHERE id IN ({','.join('?' * len(ids)) or '0'})", ids)
+    for r in rows:  # a manual cross-check re-checks leads checked before
+        db.x("UPDATE leads SET crosschecked_at=NULL WHERE id=?", (r["id"],))
+    todo = pick_for_crosscheck([r["id"] for r in rows], cfg)
+    skipped = len(rows) - len(todo)
+    ctx.log(f"Cross-checking {len(todo)} lead(s)" + (f" ({skipped} skipped: outside India or segment not B2B)" if skipped else ""))
+    with Browser(ctx) as b:
+        for j, (lid, sites) in enumerate(todo, 1):
+            if ctx.cancelled():
+                return
+            ctx.progress(j, len(todo), "Cross-checking on IndiaMART / JustDial")
+            try:
+                crosscheck_lead(lid, b, sites, ctx.log)
+            except Exception as e:
+                ctx.log(f"  ! cross-check error: {str(e).splitlines()[0][:200]}")
+
+
+def run_enrich(ctx, p):
+    from scrapers.enrich import enrich_lead
+    ids = p.get("ids") or [r["id"] for r in db.q("SELECT id FROM leads WHERE enriched_at IS NULL AND do_not_contact=0 ORDER BY score DESC LIMIT 500")]
+    ctx.log(f"Enriching {len(ids)} lead(s)…")
+    browser = None
+    try:
+        for i, lid in enumerate(ids, 1):
+            if ctx.cancelled():
+                return
+            ctx.progress(i, len(ids), "Visiting websites")
+            try:
+                enrich_lead(lid, browser, ctx.log)
+            except Exception as e:
+                ctx.log(f"  ! {lid}: {e}")
+            time.sleep(0.5)
+    finally:
+        pass
+
+
+def run_rescore(ctx, p):
+    n = scoring.rescore_all()
+    ctx.log(f"Rescored {n} lead(s).")
+
+
+def run_browsertest(ctx, p):
+    """Opens the browser LeadDesk will use for searches and loads Google Maps once, to catch setup problems early."""
+    from scrapers.browser import Browser, BrowserUnavailable
+    try:
+        with Browser(ctx) as b:
+            ctx.log(f"Browser started ({'hidden' if b.headless else 'visible window'}). Opening Google Maps…")
+            ok = b.goto("https://www.google.com/maps?hl=en")
+            title = b.page.title() if ok else ""
+            if ok:
+                ctx.log(f"✓ Google Maps opened (“{title[:60]}”). Lead searches will work.")
+            else:
+                ctx.log("! The browser started but Google Maps did not load. Check your internet connection.")
+            db.set_setting("browser_test", {"ok": bool(ok), "at": db.now()})
+            b.pause(2, 3)
+    except BrowserUnavailable as e:
+        db.set_setting("browser_test", {"ok": False, "at": db.now(), "error": str(e)})
+        ctx.log("! " + str(e))
+        raise
+
+
+RUNNERS = {"scrape": run_scrape, "enrich": run_enrich, "rescore": run_rescore, "crosscheck": run_crosscheck, "browsertest": run_browsertest}
+
+
+def _job_loop():
+    db.x("UPDATE jobs SET status='error', message='Interrupted (app was closed)' WHERE status IN ('running','paused')")
+    while True:
+        try:
+            j = db.q("SELECT * FROM jobs WHERE status='queued' ORDER BY id LIMIT 1", one=True)
+            if not j:
+                time.sleep(1.5)
+                continue
+            ctx = JobCtx(j["id"])
+            db.update("jobs", j["id"], {"status": "running", "started_at": db.now()})
+            try:
+                RUNNERS[j["type"]](ctx, json.loads(j["params"] or "{}"))
+                if not ctx.cancelled():
+                    db.update("jobs", j["id"], {"status": "done", "finished_at": db.now(),
+                                                "message": f"Done · {ctx.counts['added']} new, {ctx.counts['merged']} merged"})
+            except Exception as e:
+                ctx.log("ERROR: " + str(e))
+                traceback.print_exc()
+                db.update("jobs", j["id"], {"status": "error", "message": str(e)[:300], "finished_at": db.now()})
+        except Exception:
+            traceback.print_exc()
+            time.sleep(3)
+
+
+def _email_loop():
+    while True:
+        try:
+            emailer.tick()
+        except Exception:
+            traceback.print_exc()
+        time.sleep(20)
+
+
+def start():
+    global _started
+    with _lock:
+        if _started:
+            return
+        _started = True
+        threading.Thread(target=_job_loop, daemon=True, name="jobs").start()
+        threading.Thread(target=_email_loop, daemon=True, name="email").start()

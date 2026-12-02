@@ -1,0 +1,9 @@
+# your data never leaves the laptop: leads database, backups, browser login, logs, phone keys
+data/
+*.db
+*.db-wal
+*.db-shm
+*.log
+.venv/
+__pycache__/
+*.pyc
