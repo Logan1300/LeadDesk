@@ -163,7 +163,8 @@ INDIAN_STATES = [
     "Himachal Pradesh", "Jharkhand", "Karnataka", "Kerala", "Madhya Pradesh", "Maharashtra", "Manipur",
     "Meghalaya", "Mizoram", "Nagaland", "Odisha", "Punjab", "Rajasthan", "Sikkim", "Tamil Nadu", "Telangana",
     "Tripura", "Uttar Pradesh", "Uttarakhand", "West Bengal", "Delhi", "Jammu and Kashmir", "Ladakh",
-    "Chandigarh", "Puducherry",
+    "Chandigarh", "Puducherry", "Andaman and Nicobar Islands", "Lakshadweep",
+    "Dadra and Nagar Haveli and Daman and Diu",
 ]
 
 GST_STATE_CODES = {

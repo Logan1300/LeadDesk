@@ -80,7 +80,7 @@ def _card_signals(text):
     return s
 
 
-def _to_lead(rec, source, keyword, city_hint=None, country=None):
+def _to_lead(rec, source, keyword, city_hint=None, country=None, state_hint=None):
     phones = rec.get("phones") or []
     if rec.get("phone"):
         phones = [rec["phone"]] + phones
@@ -98,7 +98,7 @@ def _to_lead(rec, source, keyword, city_hint=None, country=None):
     return {
         "name": rec.get("name"), "phones": phones, "emails": emails,
         "website": rec.get("website"), "address": rec.get("address"),
-        "city": rec.get("city") or find_city(card) or city_hint, "state": rec.get("state"),
+        "city": rec.get("city") or find_city(card) or city_hint, "state": rec.get("state") or (state_hint if not rec.get("city") or rec.get("city") == city_hint else None),
         "category": rec.get("category"), "description": desc, "gstin": rec.get("gstin"),
         "rating": rec.get("rating"), "reviews": rec.get("reviews"), "contact_person": rec.get("contact_person"),
         "designation": rec.get("designation"),

@@ -5,7 +5,7 @@ from . import db
 from .library import CALL_SCRIPTS, CITIES, DEFAULT_TEMPLATES, KEYWORDS, MARKET_OF_INDIA_TEMPLATES
 from .world import GLOBAL_CITIES, GLOBAL_KEYWORDS, GLOBAL_TEMPLATES, INDIA_EXTRA_KEYWORDS, INDIA_TRADE_AREAS
 
-SEED_VERSION = 2
+SEED_VERSION = 3
 
 DEFAULT_PROFILE = {
     "company": "Shri Ishan Industries", "sender_name": "Manuraj Verma", "phone": "", "email": "", "website": "",
@@ -45,6 +45,8 @@ def seed():
         db.set_setting("seeded", True)
     if (db.get_setting("seed_version", 1) or 1) < 2:
         seed_v2()
+    if (db.get_setting("seed_version", 1) or 1) < 3:
+        seed_v3()
     # settings added in later versions
     sc = db.get_setting("scraper", {}) or {}
     for k, v in DEFAULT_SCRAPER.items():
@@ -77,4 +79,20 @@ def seed_v2():
         if not db.q("SELECT id FROM templates WHERE name=?", (t["name"],), one=True):
             db.insert("templates", {**t, "created_at": db.now(), "updated_at": db.now()})
     db.x("UPDATE leads SET country='India' WHERE country IS NULL OR country=''")
-    db.set_setting("seed_version", SEED_VERSION)
+    db.set_setting("seed_version", 2)
+
+
+def seed_v3():
+    """All Indian states with their cities and district towns (core/india.py). Existing rows keep your edits."""
+    from .india import STATES_CITIES
+    rows = []
+    for state, places in STATES_CITIES.items():
+        for label, city, tier in places:
+            rows.append((label, city, state, "India", tier))
+    db.xmany("INSERT OR IGNORE INTO cities(name, city, region, country, tier, active) VALUES(?,?,?,?,?,1)", rows)
+    # older rows (from v2) without a state get one
+    for state, places in STATES_CITIES.items():
+        for label, city, tier in places:
+            db.x("UPDATE cities SET region=? WHERE name=? AND country='India' AND (region IS NULL OR region='')",
+                 (state, label))
+    db.set_setting("seed_version", 3)

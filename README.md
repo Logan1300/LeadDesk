@@ -51,6 +51,37 @@ Built from what the leading lead-generation, CRM and cold-email tools offer (Hub
 Apollo, Instantly, Lemlist, LeadSquared), trimmed to what a one-person B2B sales desk actually uses —
 plus things those tools don't do for an Indian hing business.
 
+**What's new in version 3.1 (state-wise cities, fair Google Maps scoring)**
+- **Fair scoring for Google-Maps-only searches.** A lead found only on Google Maps is no longer marked down for the
+  GST number and "listed on several directories" points that only an IndiaMART / JustDial check can give: its Fit is
+  judged out of what Maps can show. Leads outside India are treated the same way.
+- **Reviews judged by type of business.** Factories, wholesalers and importers get few Google reviews even when they are
+  big, so they reach full review points at 150 reviews; shops, hotels and restaurants need 1,000. A masala factory with
+  40 reviews now outranks a sweet shop with 3,000. Both numbers are in Settings → Lead scoring.
+- **Every state of India, with its cities.** Find leads → *Which cities* → **Show** has *Top cities* (unchanged) plus all
+  36 states and union territories — about 1,600 cities and district towns, biggest first. Pick a state, then
+  **Select all**, **Only the big cities** or **Top 25**. You can select several states. Delhi includes its wholesale
+  markets and industrial areas (Okhla, Naraina, Bawana, Khari Baoli, Sadar Bazar…).
+- Small towns are searched with their state added ("Lalganj, Bihar"), because many town names exist in several states.
+- **Big runs go best-first and can be resumed.** Biggest cities are searched first with every keyword, then smaller towns.
+  Stop any time and press **Resume** on the job — finished searches are skipped.
+- Leads and Keywords & cities can be filtered by state.
+
+### Searching every keyword in a whole state
+
+It works, but it's big. Uttar Pradesh has about 160 cities and towns and LeadDesk has about 135 India keywords:
+that's over 20,000 Google Maps searches, roughly 3–4 weeks if the laptop ran day and night. Many keywords also find the
+same businesses again (they are merged, but it still costs time). A better way to cover a state:
+
+1. **Top keywords × big cities first** (one evening): Show → the state → **Only the big cities**, keywords → **Pick top 10**.
+   That's about 200 searches, and it's where most bulk hing buyers are.
+2. **Top keywords × every town** (overnight or two): **Select all** in the state, same 10 keywords. Lower *Max results per
+   search* to 20 — small towns rarely have more.
+3. **Add more keywords in waves**, one buyer type at a time (e.g. all namkeen + pickle keywords one night, caterers and
+   hotels the next). Keep *skip searches done in the last 30 days* ticked so nothing is repeated.
+4. Use **Stop** / **Resume** freely — progress is never lost — and check the Leads page (filter by state, grade A/B)
+   between waves to start calling while the rest runs.
+
 **What's new in version 3 (easier, more reliable)**
 - **Simpler screens:** Settings shows only Business profile, Email and Backup; tick *Show advanced settings*
   for scoring, lead finding, email hooks and local AI. Find leads keeps extra sources and options folded away
