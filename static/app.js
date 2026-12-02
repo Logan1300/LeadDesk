@@ -171,8 +171,8 @@ function dailyChart(days) {
 }
 
 // =================================================================== FIND LEADS
-const F = { market: 'india', country: 'United Kingdom', extra: new Set(), keywords: new Set(), places: new Map(), limit: 40, skip: true, enrich: true, xIM: true, xJD: false, xMax: 40, prio: '1', allCities: false };
-F.places.set('Delhi|India', { label: 'Delhi', city: 'Delhi', country: 'India' });
+const F = { market: 'india', country: 'United Kingdom', extra: new Set(), keywords: new Set(), places: new Map(), limit: 40, skip: true, enrich: true, xIM: true, xJD: false, xMax: 40, prio: '1', allCities: false, state: '' };
+F.places.set('Delhi|India', { label: 'Delhi', city: 'Delhi', country: 'India', region: 'Delhi', tier: 1 });
 const SOURCE_NOTES = {
   indiamart: 'Searches IndiaMART directly — manufacturers, wholesalers & traders, many without Google listings',
   tradeindia: 'More manufacturers & exporters — GST, contact person',
@@ -206,8 +206,10 @@ routes.find = async () => {
         <div class="row" style="margin-top:8px"><input type="text" id="f-kwadd" placeholder="Missing a keyword? Type it, e.g. 'hing bulk buyer'" style="flex:1"><select id="f-kwseg" style="max-width:220px">${segOptions('other')}</select><button class="btn sm" id="f-kwaddb">+ Add &amp; select</button></div>
       </div>
       <div class="card" style="margin-top:12px"><h3>4 · Which cities <small id="citycount"></small></h3>
-        <div class="row" style="margin-bottom:8px"><label class="check"><input type="checkbox" id="f-allc" ${F.allCities ? 'checked' : ''}> show all, not just top cities</label><span class="spacer"></span>
-        <button class="btn sm" id="c-none">Clear</button><span id="c-presets"></span><a class="btn sm ghost" href="#/keywords/cities">Manage →</a></div>
+        <div class="row" style="margin-bottom:8px"><span id="f-statebox" class="row"><span class="small muted">Show</span><select id="f-state" style="max-width:260px"></select></span>
+        <label class="check" id="f-allcbox"><input type="checkbox" id="f-allc" ${F.allCities ? 'checked' : ''}> show all, not just top cities</label><span class="spacer"></span>
+        <button class="btn sm" id="c-none">Clear all</button><span id="c-presets"></span><a class="btn sm ghost" href="#/keywords/cities">Manage →</a></div>
+        <div id="f-statebar"></div>
         <div class="chips" id="f-city"></div>
         <div class="row" style="margin-top:8px"><input type="text" id="f-cityadd" placeholder="Missing a city or area? e.g. 'Kirti Nagar, Delhi' or 'Leicester'" style="flex:1"><button class="btn sm" id="f-cityaddb">+ Add &amp; select</button></div>
       </div>
@@ -239,8 +241,9 @@ routes.find = async () => {
       : '<button class="btn sm" data-p="gulf">Gulf</button> <button class="btn sm" data-p="uk">UK</button> <button class="btn sm" data-p="na">USA + Canada</button> <button class="btn sm" data-p="sea">SE Asia + Oz</button> <button class="btn sm" data-p="africa">Africa</button>';
     $$('#c-presets [data-p]').forEach(b => b.onclick = () => preset(b.dataset.p));
   };
+  const addPlace = c => F.places.set(placeKey({ city: c.name, country: c.country }), { label: c.name, city: c.city, country: c.country, region: c.region || '', tier: c.tier || 2 });
   const preset = p => {
-    const pick = (fn) => S.allCities.filter(fn).forEach(c => F.places.set(placeKey({ city: c.name, country: c.country }), { label: c.name, city: c.city, country: c.country }));
+    const pick = (fn) => S.allCities.filter(fn).forEach(addPlace);
     if (p === 'ncr') pick(c => c.country === 'India' && ['Delhi', 'Noida', 'Ghaziabad', 'Gurugram', 'Faridabad'].includes(c.name));
     if (p === 'hubs') pick(c => c.country === 'India' && ['Hathras', 'Bikaner', 'Ratlam', 'Indore', 'Rajkot', 'Unjha', 'Ahmedabad', 'Jaipur', 'Kochi'].includes(c.name));
     if (p === 'mandis') pick(c => c.country === 'India' && c.name.includes(','));
@@ -250,7 +253,8 @@ routes.find = async () => {
     if (p === 'na') tier1(['United States', 'Canada']);
     if (p === 'sea') tier1(['Singapore', 'Malaysia', 'Australia', 'New Zealand']);
     if (p === 'africa') tier1(['South Africa', 'Kenya', 'Tanzania', 'Uganda', 'Mauritius']);
-    F.allCities = true; $('#f-allc').checked = true; renderCity(); est();
+    if (F.market === 'global') { F.allCities = true; $('#f-allc').checked = true; } else F.state = '';
+    renderCity(); est();
   };
   const renderSrc = () => {
     const avail = F.market === 'india' ? ['indiamart', 'tradeindia', 'justdial', 'web'] : ['web'];
@@ -273,29 +277,72 @@ routes.find = async () => {
     $$('#f-kw .chip').forEach(c => c.onclick = () => { const k = c.dataset.k; F.keywords.has(k) ? F.keywords.delete(k) : F.keywords.add(k); c.classList.toggle('on'); est(); });
     $$('#f-kw [data-all]').forEach(a => a.onclick = e => { e.preventDefault(); groups[a.dataset.all].forEach(k => F.keywords.add(k.keyword)); renderKw(); est(); });
   };
+  const indiaStates = () => {
+    const n = {};
+    S.allCities.filter(c => c.active && c.country === 'India' && c.region).forEach(c => n[c.region] = (n[c.region] || 0) + 1);
+    return Object.keys(n).sort().map(st => [st, n[st]]);
+  };
+  const stateRows = st => S.allCities.filter(c => c.active && c.country === 'India' && c.region === st)
+    .sort((a, b) => a.tier - b.tier || a.name.localeCompare(b.name));
   const renderCity = () => {
-    const list = S.allCities.filter(c => c.active && inMarket(c) && (F.allCities || c.tier === 1));
+    const india = F.market === 'india';
+    $('#f-statebox').style.display = india ? '' : 'none';
+    $('#f-allcbox').style.display = india ? 'none' : '';
+    if (india) {
+      const sel = n => [...F.places.values()].filter(pl => pl.region === n).length;
+      $('#f-state').innerHTML = opt('', '⭐ Top cities (all India)', F.state) + indiaStates().map(([st, n]) => opt(st, `${st} — ${n} places${sel(st) ? ` (${sel(st)} selected)` : ''}`, F.state)).join('');
+    }
+    let list;
+    if (india && F.state) list = stateRows(F.state);
+    else list = S.allCities.filter(c => c.active && inMarket(c) && (india ? c.tier === 1 : (F.allCities || c.tier === 1)));
     const keys = new Set(list.map(c => placeKey({ city: c.name, country: c.country })));
-    [...F.places.keys()].forEach(k => { const pl = F.places.get(k); if (!(F.market === 'india' ? pl.country === 'India' : pl.country !== 'India')) F.places.delete(k); });
+    [...F.places.keys()].forEach(k => { const pl = F.places.get(k); if (!(india ? pl.country === 'India' : pl.country !== 'India')) F.places.delete(k); });
+    // state bar: select a whole state in one click
+    if (india && F.state) {
+      const rows = stateRows(F.state), n = rows.length, on = rows.filter(c => F.places.has(placeKey({ city: c.name, country: c.country }))).length;
+      const big = rows.filter(c => c.tier <= 2).length;
+      $('#f-statebar').innerHTML = `<div class="notice info row" style="margin-bottom:8px"><span><b>${esc(F.state)}</b>: ${n} cities &amp; district towns, biggest first · ${on} selected</span><span class="spacer"></span>
+        <button class="btn sm pri" data-st="all">Select all ${n}</button>${big && big < n ? `<button class="btn sm" data-st="big">Only the ${big} big cities</button>` : ''}<button class="btn sm" data-st="top25">Top 25</button>${on ? '<button class="btn sm" data-st="none">Clear this state</button>' : ''}</div>`;
+      $$('#f-statebar [data-st]').forEach(b => b.onclick = () => {
+        const a = b.dataset.st;
+        rows.forEach(c => F.places.delete(placeKey({ city: c.name, country: c.country })));
+        if (a === 'all') rows.forEach(addPlace);
+        if (a === 'big') rows.filter(c => c.tier <= 2).forEach(addPlace);
+        if (a === 'top25') rows.slice(0, 25).forEach(addPlace);
+        renderCity(); est();
+      });
+    } else $('#f-statebar').innerHTML = '';
+    // places selected elsewhere: individually, or one chip per state when many
     const extra = [...F.places.entries()].filter(([k]) => !keys.has(k));
+    const byState = {};
+    extra.forEach(([k, pl]) => (byState[pl.region || pl.country] = byState[pl.region || pl.country] || []).push([k, pl]));
     const multi = F.market === 'global' && F.country === '*';
-    $('#f-city').innerHTML = [...extra.map(([k, pl]) => `<span class="chip on" data-key="${esc(k)}">${esc(pl.label)}${multi || F.market === 'global' ? ` <span class="muted">· ${esc(pl.country)}</span>` : ''}</span>`),
-      ...list.map(c => { const k = placeKey({ city: c.name, country: c.country }); return `<span class="chip ${F.places.has(k) ? 'on' : ''}" data-key="${esc(k)}" data-id="${c.id}">${esc(c.name)}${multi ? ` <span class="muted">· ${esc(c.country)}</span>` : ''}</span>`; })].join('') || '<div class="muted small">No cities — add one below.</div>';
-    $$('#f-city .chip').forEach(ch => ch.onclick = () => {
+    const extraChips = Object.entries(byState).map(([grp, items]) => items.length > 6
+      ? `<span class="chip on" data-grp="${esc(grp)}" title="Click to remove these ${items.length}">${esc(grp)} · ${items.length} places ✕</span>`
+      : items.map(([k, pl]) => `<span class="chip on" data-key="${esc(k)}">${esc(pl.label)}${multi || !india ? ` <span class="muted">· ${esc(pl.country)}</span>` : (F.state && pl.region && !pl.label.includes(',') ? ` <span class="muted">· ${esc(pl.region)}</span>` : '')}</span>`).join('')).join('')
+      + (extra.length && F.state && list.length ? '<span style="flex-basis:100%;height:0"></span>' : '');
+    $('#f-city').innerHTML = extraChips + (list.map(c => { const k = placeKey({ city: c.name, country: c.country }); return `<span class="chip ${F.places.has(k) ? 'on' : ''}" data-key="${esc(k)}" data-id="${c.id}"${c.tier <= 2 && india && F.state ? ' style="font-weight:600"' : ''}>${esc(c.name)}${multi ? ` <span class="muted">· ${esc(c.country)}</span>` : ''}</span>`; }).join('') || '<div class="muted small">No cities — add one below.</div>');
+    $$('#f-city .chip[data-key]').forEach(ch => ch.onclick = () => {
       const k = ch.dataset.key;
       if (F.places.has(k)) F.places.delete(k);
-      else { const c = S.allCities.find(x => x.id == ch.dataset.id); if (c) F.places.set(k, { label: c.name, city: c.city, country: c.country }); }
+      else { const c = S.allCities.find(x => x.id == ch.dataset.id); if (c) addPlace(c); }
       renderCity(); est();
     });
+    $$('#f-city .chip[data-grp]').forEach(ch => ch.onclick = () => { byState[ch.dataset.grp].forEach(([k]) => F.places.delete(k)); renderCity(); est(); });
   };
   const est = () => {
     const nSrc = 1 + F.extra.size, n = nSrc * F.keywords.size * Math.max(1, F.places.size);
     const lim = +$('#f-limit').value || 40;
-    const mins = Math.round(n * (8 + lim * 2.5) / 60);
+    // small towns return fewer places, so their searches finish sooner
+    const secs = [...F.places.values()].reduce((t, pl) => t + 8 + Math.min(lim, (pl.tier || 2) >= 3 ? 15 : lim) * 2.5, 0) || (8 + lim * 2.5);
+    const mins = Math.round(nSrc * F.keywords.size * secs / 60);
+    const dur = mins < 60 ? mins + ' min' : mins < 60 * 24 ? (mins / 60).toFixed(1) + ' h' : (mins / 60 / 24).toFixed(1) + ' days nonstop';
     $('#kwcount').textContent = F.keywords.size + ' selected'; $('#citycount').textContent = F.places.size + ' selected';
     const optBits = [$('#f-enrich').checked ? 'websites ✓' : 'no website visits', F.market === 'india' && $('#f-xim').checked ? 'IndiaMART cross-check ✓' : '', `${lim} per search`, $('#f-skip').checked ? 'skip repeats' : ''].filter(Boolean);
     $('#f-optsum').textContent = '· ' + optBits.join(' · ');
-    $('#f-est').innerHTML = n && F.places.size ? `<b>${n}</b> searches · up to ~${fmtN(n * lim)} results · roughly ${mins < 60 ? mins + ' min' : (mins / 60).toFixed(1) + ' h'}${n > 60 ? ' <span style="color:var(--amber)">— consider fewer at a time</span>' : ''}` : 'Pick at least one keyword and one city';
+    $('#f-est').innerHTML = n && F.places.size ? `<b>${fmtN(n)}</b> searches · roughly ${dur}`
+      + (n > 300 ? `<div class="small" style="color:var(--amber);margin-top:4px">Big run: biggest cities go first with every keyword, then smaller towns. Stop whenever you like and press <b>Resume</b> later — finished searches are skipped.</div>`
+        : n > 60 ? ' <span style="color:var(--amber)">— a long run; it can be stopped and resumed</span>' : '') : 'Pick at least one keyword and one city';
   };
   const all = () => { renderMkt(); renderSrc(); renderKw(); renderCity(); est(); };
   all();
@@ -310,15 +357,17 @@ routes.find = async () => {
     S.allKeywords = (await api('/api/keywords')).rows; F.keywords.add(v); $('#f-kwadd').value = ''; renderKw(); est(); toast(`Keyword “${v}” saved`);
   };
   $('#f-allc').onchange = e => { F.allCities = e.target.checked; renderCity(); };
+  $('#f-state').onchange = e => { F.state = e.target.value; renderCity(); };
   $('#c-none').onclick = () => { F.places.clear(); renderCity(); est(); };
   $('#f-cityaddb').onclick = async () => {
     const v = $('#f-cityadd').value.trim(); if (!v) return;
     let country = F.market === 'india' ? 'India' : F.country;
     if (country === '*') { country = prompt('Which country is “' + v + '” in?', 'United Kingdom'); if (!country) return; }
-    await api('/api/cities', { body: { names: v, country } });
+    await api('/api/cities', { body: { names: v, country, region: country === 'India' && F.market === 'india' ? F.state : '' } });
     S.allCities = (await api('/api/cities')).rows;
     const c = S.allCities.find(x => x.name === v && x.country.toLowerCase() === country.toLowerCase()) || S.allCities.find(x => x.name === v);
-    if (c) F.places.set(placeKey({ city: c.name, country: c.country }), { label: c.name, city: c.city, country: c.country });
+    if (c && F.market === 'india' && F.state && !c.region) { await api(`/api/cities/${c.id}`, { method: 'PATCH', body: { region: F.state } }); c.region = F.state; }
+    if (c) addPlace(c);
     $('#f-cityadd').value = ''; renderCity(); est(); toast(`“${v}” saved to your cities`);
   };
   $('#f-limit').oninput = est; ['#f-enrich', '#f-xim', '#f-xjd', '#f-skip'].forEach(id => $(id).onchange = est);
@@ -348,9 +397,14 @@ async function loadJobs() {
     return `<div class="job ${S.jobSel === j.id ? 'on' : ''}" data-id="${j.id}"><div class="row"><span class="t">#${j.id} ${esc(title)}</span><span class="spacer"></span><b class="small" style="color:${color}">${j.status}</b></div>
       <div class="progress" style="margin:6px 0"><i style="width:${pct}%"></i></div>
       <div class="row small muted"><span>${fmtN(j.added)} new · ${fmtN(j.merged)} merged</span><span class="spacer"></span><span>${esc(j.message || '')}</span>
-      ${['queued', 'running', 'paused'].includes(j.status) ? `<button class="btn sm red" data-cancel="${j.id}">Stop</button>` : ''}</div></div>`;
+      ${['queued', 'running', 'paused'].includes(j.status) ? `<button class="btn sm red" data-cancel="${j.id}">Stop</button>` : ''}
+      ${j.type === 'scrape' && ['error', 'cancelled'].includes(j.status) && j.progress < j.total ? `<button class="btn sm pri" data-resume="${j.id}" title="Start again where it stopped; finished searches are skipped">Resume</button>` : ''}</div></div>`;
   }).join('') : '<div class="empty">No searches yet</div>';
   $$('.job', box).forEach(el => el.onclick = e => { if (e.target.dataset.cancel) return; S.jobSel = +el.dataset.id; loadJobs(); });
+  $$('[data-resume]', box).forEach(b => b.onclick = async e => {
+    e.stopPropagation();
+    const r = await api(`/api/jobs/${b.dataset.resume}/resume`, { body: {} }); S.jobSel = r.id; toast('Resuming — finished searches will be skipped'); loadJobs();
+  });
   $$('[data-cancel]', box).forEach(b => b.onclick = async () => { await api(`/api/jobs/${b.dataset.cancel}/cancel`, { body: {} }); toast('Stopping…'); loadJobs(); });
   if (S.jobSel) {
     const j = (await api(`/api/jobs/${S.jobSel}`, { quiet: true })).job;
@@ -373,6 +427,7 @@ routes.leads = async (preset) => {
     <select id="q-segment">${segOptions(S.lq.segment, 'All segments')}</select>
     <button class="btn ghost sm" id="q-toggle"></button>
     <span class="more"><select id="q-city"><option value="">All cities</option>${cityOpts(S.lq.city)}</select>
+    <select id="q-state">${opt('', 'All states', S.lq.state)}${(S.meta.lead_states || []).map(x => opt(x, x, S.lq.state)).join('')}</select>
     <select id="q-country">${countryOpts(S.lq.country, 'All countries')}</select>
     <select id="q-minr">${[['', 'Any rating'], ['3.5', '★ 3.5+'], ['4', '★ 4.0+'], ['4.3', '★ 4.3+'], ['4.5', '★ 4.5+']].map(([v, l]) => opt(v, l, S.lq.min_rating)).join('')}</select>
     <select id="q-minv">${[['', 'Any reviews'], ['10', '10+ reviews'], ['50', '50+ reviews'], ['200', '200+ reviews'], ['1000', '1,000+ reviews']].map(([v, l]) => opt(v, l, S.lq.min_reviews)).join('')}</select>
@@ -385,7 +440,7 @@ routes.leads = async (preset) => {
   <div class="pager" id="l-pager"></div>`;
   const set = (k, v) => { S.lq[k] = v; S.lq.page = 1; loadLeads(); };
   let t; $('#q-search').oninput = e => { clearTimeout(t); t = setTimeout(() => set('search', e.target.value), 300); };
-  ['stage', 'grade', 'segment', 'city', 'source', 'country'].forEach(k => $('#q-' + k).onchange = e => set(k, e.target.value));
+  ['stage', 'grade', 'segment', 'city', 'source', 'country', 'state'].forEach(k => $('#q-' + k).onchange = e => set(k, e.target.value));
   $('#q-minr').onchange = e => set('min_rating', e.target.value); $('#q-minv').onchange = e => set('min_reviews', e.target.value);
   $('#q-more').onchange = e => {
     ['has_email', 'mobile', 'has_website', 'not_enriched', 'never_contacted', 'followup', 'starred'].forEach(k => delete S.lq[k]); S.lq.dnc = '0';
@@ -399,7 +454,7 @@ routes.leads = async (preset) => {
   $('#l-dup').onclick = () => duplicates();
   loadLeads();
 };
-function hiddenFilterCount() { return ['city', 'country', 'min_rating', 'min_reviews', 'source', '_more'].filter(k => S.lq[k]).length; }
+function hiddenFilterCount() { return ['city', 'state', 'country', 'min_rating', 'min_reviews', 'source', '_more'].filter(k => S.lq[k]).length; }
 function lqString(extra = {}) {
   const p = new URLSearchParams(); Object.entries({ ...S.lq, ...extra }).forEach(([k, v]) => { if (v !== '' && v != null && !k.startsWith('_')) p.set(k, v); }); return p.toString();
 }
@@ -957,16 +1012,26 @@ async function citiesTab(box) {
   const countries = [...new Set(rows.map(r => r.country))].sort((a, b) => a === 'India' ? -1 : b === 'India' ? 1 : a.localeCompare(b));
   S.cityC = S.cityC || 'India';
   box.innerHTML = `<div class="grid g-side"><div>
-    <div class="filters"><select id="ct-c">${countries.map(c => opt(c, `${c} (${rows.filter(r => r.country === c).length})`, S.cityC)).join('')}</select><input type="search" id="ct-q" placeholder="Search…" style="width:200px"></div>
+    <div class="filters"><select id="ct-c">${countries.map(c => opt(c, `${c} (${rows.filter(r => r.country === c).length})`, S.cityC)).join('')}</select>
+      <select id="ct-st"></select><input type="search" id="ct-q" placeholder="Search…" style="width:200px"></div>
     <div class="tbl-wrap"><table class="tbl"><thead><tr><th>On</th><th>Search as</th><th>City</th><th>Region</th><th>Priority</th><th></th></tr></thead><tbody id="ct-body"></tbody></table></div></div>
   <div class="card"><h3>Add missing cities or areas</h3><div class="field"><label class="f">Country</label><input type="text" id="ct-country" list="ct-countries" value="${esc(S.cityC)}"><datalist id="ct-countries">${S.meta.countries.map(c => `<option value="${esc(c)}">`).join('')}</datalist></div>
     <div class="field"><label class="f">Cities / areas — one per line</label><textarea id="ct-new" rows="6" placeholder="Leicester&#10;Wembley, London&#10;Kirti Nagar, Delhi"></textarea></div>
     <div class="form-grid"><div class="field"><label class="f">Region / state (optional)</label><input type="text" id="ct-region"></div><div class="field"><label class="f">Priority</label><select id="ct-tier">${opt(1, 'Top')}${opt(2, 'Good')}${opt(3, 'Extra')}</select></div></div>
     <button class="btn pri" id="ct-add">Add</button>
     <hr><div class="small muted"><b>Why areas?</b> Google Maps shows at most ~120 places per search. Searching “Southall, London” or “Khari Baoli, Delhi” separately finds far more businesses than the whole city at once. Any city in any country works — type the country name as it's usually written.</div></div></div>`;
+  const drawStates = () => {
+    const sts = [...new Set(rows.filter(r => r.country === S.cityC && r.region).map(r => r.region))].sort();
+    $('#ct-st').style.display = sts.length > 1 ? '' : 'none';
+    if (!sts.includes(S.cityS)) S.cityS = '';
+    $('#ct-st').innerHTML = opt('', 'All states / regions', S.cityS) + sts.map(x => opt(x, `${x} (${rows.filter(r => r.country === S.cityC && r.region === x).length})`, S.cityS)).join('');
+  };
+  drawStates();
+  $('#ct-st').onchange = e => { S.cityS = e.target.value; draw(); };
   const draw = () => {
     const q = $('#ct-q').value.toLowerCase();
-    const list = rows.filter(r => r.country === S.cityC && (!q || r.name.toLowerCase().includes(q)));
+    const list = rows.filter(r => r.country === S.cityC && (!S.cityS || r.region === S.cityS) && (!q || r.name.toLowerCase().includes(q)))
+      .sort((a, b) => a.tier - b.tier || a.name.localeCompare(b.name));
     $('#ct-body').innerHTML = list.map(c => `<tr><td><input type="checkbox" data-act="${c.id}" ${c.active ? 'checked' : ''}></td><td>${esc(c.name)}</td><td>${esc(c.city || '')}</td><td class="small muted">${esc(c.region || '')}</td>
       <td><select data-tier="${c.id}">${[1, 2, 3].map(t => opt(t, ['', 'Top', 'Good', 'Extra'][t], c.tier)).join('')}</select></td><td><button class="btn sm ghost" data-del="${c.id}">×</button></td></tr>`).join('') || '<tr><td colspan="6" class="empty">No cities</td></tr>';
     $$('[data-act]', box).forEach(c => c.onchange = () => api(`/api/cities/${c.dataset.act}`, { method: 'PATCH', body: { active: c.checked ? 1 : 0 } }));
@@ -974,11 +1039,11 @@ async function citiesTab(box) {
     $$('[data-del]', box).forEach(b => b.onclick = async () => { await api(`/api/cities/${b.dataset.del}`, { method: 'DELETE' }); rows.splice(rows.findIndex(r => r.id == b.dataset.del), 1); draw(); });
   };
   draw();
-  $('#ct-c').onchange = e => { S.cityC = e.target.value; $('#ct-country').value = S.cityC; draw(); };
+  $('#ct-c').onchange = e => { S.cityC = e.target.value; S.cityS = ''; $('#ct-country').value = S.cityC; drawStates(); draw(); };
   $('#ct-q').oninput = draw;
   $('#ct-add').onclick = async () => {
     const country = $('#ct-country').value.trim() || 'India';
-    const r = await api('/api/cities', { body: { names: $('#ct-new').value, country, region: $('#ct-region').value, tier: $('#ct-tier').value } });
+    const r = await api('/api/cities', { body: { names: $('#ct-new').value, country, region: $('#ct-region').value || (country === S.cityC ? S.cityS : ''), tier: $('#ct-tier').value } });
     toast(`${r.added} added`); S.cityC = country; S.meta = await api('/api/meta'); routes.keywords('cities');
   };
 }
@@ -1080,16 +1145,17 @@ routes.settings = async (tab = 'profile') => {
   if (tab === 'scoring') {
     const sc = s.scoring, rc = sc.reputation;
     box.innerHTML = `<div class="card"><h3>How leads are scored (0–100)</h3><p class="small">
-      <b>Fit (up to 40)</b> — segment weight below + size signals (Pvt Ltd, factory, chains, TrustSEAL, ISO/FSSAI) + hing-relevant words on their website/listing + priority city + GST + found on several directories.<br>
+      <b>Fit (up to 40)</b> — segment weight below + size signals (Pvt Ltd, factory, chains, TrustSEAL, ISO/FSSAI) + hing-relevant words on their website/listing + priority city + GST + found on several directories. <i>Google-Maps-only leads aren't marked down for the GST / directory points that were never checked: their Fit is judged out of what Maps can show.</i><br>
       <b>Reputation (up to 20)</b> — star rating <i>and</i> number of reviews, from Google Maps first (else JustDial / IndiaMART).<br>
       <b>Reachability (up to 15)</b> — mobile/WhatsApp, company email, website, named contact person.<br>
       <b>Engagement (−30 to +30)</b> — stage reached and responses: interested, sample requested, replies; minus for not interested, wrong number, repeated no-answers.<br>
       Grades: <b>A</b> ≥ ${sc.thresholds.A}, <b>B</b> ≥ ${sc.thresholds.B}, <b>C</b> ≥ ${sc.thresholds.C}, else D.</p></div>
       <div class="card" style="margin-top:12px"><h3>Reputation: stars + reviews</h3>
-      <p class="small muted">Review count shows how busy (and how big a hing buyer) a business is, so it earns points on a rising curve: 10 → 100 → 1,000 reviews each add a similar step. Stars are <b>smoothed</b>: every business starts with a few imaginary average reviews, so 5.0★ from 3 reviews can't beat 4.5★ from 900.</p>
+      <p class="small muted">Review count shows how busy (and how big a hing buyer) a business is, so it earns points on a rising curve: 10 → 100 → 1,000 reviews each add a similar step. Factories, wholesalers and importers get few Google reviews even when large, so they reach full points much sooner than shops and restaurants. Stars are <b>smoothed</b>: every business starts with a few imaginary average reviews, so 5.0★ from 3 reviews can't beat 4.5★ from 900.</p>
       <div class="form-grid">
         <div class="field"><label class="f">Max points for review count</label><input type="number" data-r="volume_max" value="${rc.volume_max}" min="0" max="20"></div>
-        <div class="field"><label class="f">Reviews needed for full points</label><input type="number" data-r="volume_full_at" value="${rc.volume_full_at}" min="10"></div>
+        <div class="field"><label class="f">Reviews for full points — shops, hotels, restaurants</label><input type="number" data-r="volume_full_at" value="${rc.volume_full_at}" min="10"></div>
+        <div class="field"><label class="f">Reviews for full points — factories, wholesalers, importers</label><input type="number" data-r="volume_full_at_b2b" value="${rc.volume_full_at_b2b ?? 150}" min="10"></div>
         <div class="field"><label class="f">Max points for stars</label><input type="number" data-r="stars_max" value="${rc.stars_max}" min="0" max="20"></div>
         <div class="field"><label class="f">Penalty for poor rating (below 3.3★, 20+ reviews)</label><input type="number" data-r="poor_penalty" value="${rc.poor_penalty}" min="0" max="15"></div>
         <div class="field"><label class="f">Stars that earn 0 points (at or below)</label><input type="number" step="0.1" data-r="stars_floor" value="${rc.stars_floor}"></div>
@@ -1104,17 +1170,18 @@ routes.settings = async (tab = 'profile') => {
       <div class="form-grid" style="margin-top:10px">${['A', 'B', 'C'].map(g => `<div class="field"><label class="f">Grade ${g} from score</label><input type="number" id="th-${g}" value="${sc.thresholds[g]}"></div>`).join('')}</div>
       <button class="btn pri" id="save">Save &amp; rescore all leads</button></div>`;
     const readRc = () => { const o = {}; $$('[data-r]', box).forEach(i => o[i.dataset.r] = +i.value); return o; };
-    const repPts = (r, n, c) => {
+    const repPts = (r, n, c, b2b) => {
       if (!r && !n) return [0, 0];
-      const vol = n ? Math.round(Math.min(c.volume_max, c.volume_max * Math.log10(1 + n) / Math.log10(1 + Math.max(2, c.volume_full_at)))) : 0;
+      const full = b2b ? (c.volume_full_at_b2b || 150) : c.volume_full_at;
+      const vol = n ? Math.round(Math.min(c.volume_max, c.volume_max * Math.log10(1 + n) / Math.log10(1 + Math.max(2, full)))) : 0;
       let st = 0;
       if (r) { const adj = (n * r + c.prior_reviews * c.prior_rating) / (n + c.prior_reviews || 1); st = Math.round(c.stars_max * Math.min(1, Math.max(0, (adj - c.stars_floor) / Math.max(0.1, c.stars_top - c.stars_floor)))); if (adj < 3.3 && n >= 20) st = -c.poor_penalty; }
       return [vol, st];
     };
     const ex = () => {
       const c = readRc();
-      const rows = [[5.0, 3, 'Tiny new shop'], [4.6, 40, 'Small, well liked'], [4.3, 250, 'Busy local business'], [4.4, 1200, 'Big, popular'], [4.7, 5000, 'Landmark / chain outlet'], [2.8, 300, 'Busy but poorly rated'], [0, 0, 'No Google listing']];
-      $('#rep-ex').innerHTML = `<thead><tr><th>Business</th><th>Rating</th><th>Review pts</th><th>Star pts</th><th>Reputation</th></tr></thead><tbody>${rows.map(([r, n, l]) => { const [v, st] = repPts(r, n, c); return `<tr><td>${l}</td><td>${r ? stars(r, n) : '—'}</td><td>${v}</td><td>${st}</td><td><b>${v + st}</b></td></tr>`; }).join('')}</tbody>`;
+      const rows = [[4.4, 40, 'Masala factory (B2B)', 1], [4.2, 150, 'Big wholesaler (B2B)', 1], [5.0, 3, 'Tiny new shop', 0], [4.3, 250, 'Busy restaurant', 0], [4.4, 1200, 'Big, popular hotel', 0], [2.8, 300, 'Busy but poorly rated', 0], [0, 0, 'No Google reviews', 0]];
+      $('#rep-ex').innerHTML = `<thead><tr><th>Business</th><th>Rating</th><th>Review pts</th><th>Star pts</th><th>Reputation</th></tr></thead><tbody>${rows.map(([r, n, l, b2b]) => { const [v, st] = repPts(r, n, c, b2b); return `<tr><td>${l}</td><td>${r ? stars(r, n) : '—'}</td><td>${v}</td><td>${st}</td><td><b>${v + st}</b></td></tr>`; }).join('')}</tbody>`;
     };
     ex(); $$('[data-r]', box).forEach(i => i.oninput = ex);
     $$('[data-w]', box).forEach(r => r.oninput = () => $('#wv-' + r.dataset.w).textContent = r.value);

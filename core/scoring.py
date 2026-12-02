@@ -30,7 +30,8 @@ DEFAULT_CONFIG = {
     "thresholds": {"A": 65, "B": 45, "C": 28},
     "reputation": {
         "volume_max": 12,          # points for review count
-        "volume_full_at": 1000,    # this many reviews (or more) earns all volume points
+        "volume_full_at": 1000,    # shops, hotels, restaurants: this many reviews (or more) earns all volume points
+        "volume_full_at_b2b": 150,  # factories, wholesalers, importers rarely get Google reviews: full points much sooner
         "stars_max": 8,            # points for star rating
         "stars_floor": 3.5,        # smoothed rating at or below this earns 0 star points
         "stars_top": 4.7,          # smoothed rating at or above this earns all star points
@@ -45,6 +46,28 @@ DEFAULT_CONFIG = {
                        "switched_off": -1, "already_supplier": -4, "replied": 15, "positive_reply": 18,
                        "negative_reply": -15},
 }
+
+# Businesses that sell to other businesses: few walk-in customers, so few Google reviews even when large
+B2B_SEGMENTS = {"hing_trade", "spice_manufacturer", "namkeen_snacks", "spice_wholesaler", "pickle_papad",
+                "food_processing", "exporter_importer", "food_importer", "ayurveda_pharma", "institutional"}
+# Points that only an IndiaMART / JustDial / TradeIndia record can give (GST 2 + listed on several sites 4)
+DIRECTORY_ONLY_POINTS = 6
+FIT_MAX = 40
+
+
+def maps_only(lead):
+    """True when nothing but Google Maps (or the lead's own website / your import) was used: no Indian B2B
+    directory was searched or cross-checked for it, so GST and 'listed on several sites' could not be known."""
+    try:
+        srcs = set(json.loads(lead.get("sources") or "[]"))
+    except Exception:
+        srcs = set()
+    if srcs & {"indiamart", "tradeindia", "justdial"}:
+        return False
+    if (lead.get("country") or "India") != "India":
+        return True  # Indian directories don't apply abroad
+    return not lead.get("crosschecked_at")
+
 
 SOURCE_NAMES = {"manual": "entered by you", "google_maps": "Google", "justdial": "JustDial", "indiamart": "IndiaMART", "tradeindia": "TradeIndia"}
 
@@ -86,15 +109,16 @@ def best_rating(lead):
     return 0.0, 0, None
 
 
-def reputation(rating, reviews, rc):
+def reputation(rating, reviews, rc, b2b=False):
     """Returns (points, [(label, points)]) for a rating / review count pair."""
     parts = []
     if not reviews and not rating:
         return 0, [("No rating / reviews found", 0)]
     n = max(0, int(reviews or 0))
     vol = 0
+    full_at = rc.get("volume_full_at_b2b", 150) if b2b else rc["volume_full_at"]
     if n:
-        vol = rc["volume_max"] * math.log10(1 + n) / math.log10(1 + max(2, rc["volume_full_at"]))
+        vol = rc["volume_max"] * math.log10(1 + n) / math.log10(1 + max(2, full_at))
         vol = int(round(min(rc["volume_max"], vol)))
     star_pts = 0
     if rating:
@@ -106,7 +130,8 @@ def reputation(rating, reviews, rc):
             star_pts = -int(rc["poor_penalty"])
     label_n = f"{n:,} review{'s' if n != 1 else ''}" if n else "no review count"
     if vol:
-        parts.append((f"{label_n} (how busy / big they are)", vol))
+        bench = f"{int(full_at):,}+ earns full points for {'B2B firms' if b2b else 'shops, hotels & restaurants'}"
+        parts.append((f"{label_n} ({bench})", vol))
     if rating:
         parts.append((f"{rating:.1f}★ rating" + (" — poorly rated" if star_pts < 0 else
                                                  " — few reviews, counted cautiously" if n < 10 else ""), star_pts))
@@ -168,12 +193,22 @@ def compute(lead, activities=None, cfg=None):
         pts = min(4, 2 * (len(srcs) - 1))
         fit += pts
         parts.append([f"Found on {' + '.join(DIRECTORY_SOURCES[s] for s in srcs)} (verified)", pts, "fit"])
-    fit = min(fit, 40)
+    fit = min(fit, FIT_MAX)
+    if maps_only(lead) and fit > 0:
+        # GST / 'listed on several sites' were never checked: don't count those 6 points against the lead,
+        # judge it out of what Google Maps can show (34) and scale back to 40
+        scaled = min(FIT_MAX, int(round(fit * FIT_MAX / (FIT_MAX - DIRECTORY_ONLY_POINTS))))
+        if scaled > fit:
+            why = ("Outside India: no GST / Indian directory check, so Fit is judged on what Google Maps shows"
+                   if (lead.get("country") or "India") != "India" else
+                   "Google Maps only (no IndiaMART / JustDial check), so Fit is judged on what Maps shows")
+            parts.append([why, scaled - fit, "fit"])
+            fit = scaled
 
     # ---------------- REPUTATION (max 20) ----------------
     rc = cfg["reputation"]
     rating, reviews, rsrc = best_rating(lead)
-    rep, rparts = reputation(rating, reviews, rc)
+    rep, rparts = reputation(rating, reviews, rc, b2b=seg in B2B_SEGMENTS)
     rep = max(-int(rc["poor_penalty"]), min(int(rc["volume_max"]) + int(rc["stars_max"]), rep))
     src_label = f" ({SOURCE_NAMES.get(rsrc, rsrc)})" if rsrc else ""
     for i, (lbl, pts) in enumerate(rparts):

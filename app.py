@@ -188,6 +188,8 @@ def meta():
         cities=[{"city": c["name"], "canonical": c["city"], "state": c["region"], "country": c["country"], "tier": c["tier"],
                  "id": c["id"]} for c in db.q("SELECT * FROM cities WHERE active=1 ORDER BY tier, name")],
         countries=sorted({c["country"] for c in db.q("SELECT DISTINCT country FROM cities")} | set(COUNTRIES)),
+        lead_states=[r["state"] for r in db.q("SELECT state, count(*) n FROM leads WHERE state IS NOT NULL AND state!='' "
+                                                  "AND coalesce(country,'India')='India' GROUP BY state ORDER BY state")],
         lead_countries=[r["country"] for r in db.q("SELECT country, count(*) n FROM leads WHERE country IS NOT NULL GROUP BY country ORDER BY n DESC")],
         outcomes=[{"key": k, "label": l, "followup_days": d} for k, l, d in OUTCOMES],
         profile=emailer.profile(),
@@ -922,6 +924,18 @@ def new_job():
     if t == "scrape" and not (p.get("places") or p.get("cities")):
         return err("Pick at least one city")
     return ok(id=jobs.create_job(t, p))
+
+
+@app.post("/api/jobs/<int:jid>/resume")
+def resume_job(jid):
+    """Run a stopped / interrupted search again; searches that already finished are skipped."""
+    j = db.q("SELECT type, params FROM jobs WHERE id=?", (jid,), one=True)
+    if not j or j["type"] != "scrape":
+        return err("Only searches can be resumed")
+    p = json.loads(j["params"] or "{}")
+    p["skip_recent_days"] = max(int(p.get("skip_recent_days") or 0), 90)
+    p["resumed_from"] = jid
+    return ok(id=jobs.create_job("scrape", p))
 
 
 @app.post("/api/jobs/<int:jid>/cancel")

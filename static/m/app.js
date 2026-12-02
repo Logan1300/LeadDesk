@@ -489,9 +489,10 @@ async function disablePush() {
 }
 
 // ================================================================== FIND (new search)
-const F = Object.assign({ market: 'india', country: '*', keywords: [], places: [], extra: [], enrich: true, xIM: true, xJD: false, xMax: 40, limit: 40, skip: true, allCities: false, kwFilter: '' }, LS.get('find', {}));
+const F = Object.assign({ market: 'india', country: '*', keywords: [], places: [], extra: [], enrich: true, xIM: true, xJD: false, xMax: 40, limit: 40, skip: true, allCities: false, kwFilter: '', state: '' }, LS.get('find', {}));
 const saveF = () => LS.set('find', { ...F, kwFilter: '' });
 const placeKey = p => p.label + '|' + p.country;
+const toPlace = c => ({ label: c.name, city: c.city, country: c.country, region: c.region || '', tier: c.tier || 2 });
 routes.find = async () => {
   topbar('Find leads', { sub: 'Your laptop runs the search; you get the leads here', right: `<a class="iconbtn" href="#/jobs" aria-label="Searches">${ic('robot')}</a>` });
   const o = await api('/api/m/search_options');
@@ -510,6 +511,7 @@ routes.find = async () => {
     <div class="card" style="margin-top:10px;padding:4px 14px" id="kw-groups"></div>
     <div class="section-h"><h2>Where <span class="faint small" id="cn"></span></h2><button class="btn sm ghost" id="c-clear">Clear</button></div>
     <div class="chips scroll" id="c-groups"></div>
+    <div id="c-statebox" style="margin:6px 0"><select id="c-state" style="width:100%"></select><div id="c-statebar" class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap"></div></div>
     <div id="c-sel" class="chips" style="margin:6px 0 10px"></div>
     <input type="search" id="c-q" placeholder="Find a city or area, or type a new one">
     <div class="chips" id="c-list" style="margin-top:10px"></div>
@@ -566,28 +568,53 @@ routes.find = async () => {
     $$('#c-groups [data-g]').forEach(c => c.onclick = () => {
       const g = o.city_groups.find(x => x.key === c.dataset.g);
       o.cities.filter(ct => g.names ? ct.country === 'India' && g.names.includes(ct.name) : g.areas ? ct.country === 'India' && ct.name.includes(',') : g.countries.includes(ct.country) && ct.tier === 1)
-        .forEach(ct => { const p = { label: ct.name, city: ct.city, country: ct.country }; if (!F.places.some(x => placeKey(x) === placeKey(p))) F.places.push(p); });
+        .forEach(ct => { const p = toPlace(ct); if (!F.places.some(x => placeKey(x) === placeKey(p))) F.places.push(p); });
       buzz(); drawCities(); est();
     });
     $('#c-all').onclick = () => { F.allCities = !F.allCities; drawCities(); };
-    $('#c-sel').innerHTML = F.places.map(p => `<span class="chip on" data-rm="${esc(placeKey(p))}">${esc(p.label)}${F.market === 'global' ? ` <span class="small" style="opacity:.7">${esc(p.country)}</span>` : ''} <span class="x">×</span></span>`).join('');
+    // India: pick a whole state
+    const india = F.market === 'india';
+    $('#c-statebox').style.display = india ? '' : 'none';
+    $('#c-all').style.display = india && F.state ? 'none' : '';
+    const stRows = st => o.cities.filter(c => c.country === 'India' && c.region === st).sort((a, b) => a.tier - b.tier || a.name.localeCompare(b.name));
+    if (india) {
+      const counts = {}; o.cities.filter(c => c.country === 'India' && c.region).forEach(c => counts[c.region] = (counts[c.region] || 0) + 1);
+      $('#c-state').innerHTML = `<option value="">All of India — top cities</option>` + Object.keys(counts).sort().map(st => `<option value="${esc(st)}" ${F.state === st ? 'selected' : ''}>${esc(st)} — ${counts[st]} places</option>`).join('');
+      $('#c-state').onchange = e => { F.state = e.target.value; drawCities(); };
+      if (F.state) {
+        const rows = stRows(F.state), big = rows.filter(c => c.tier <= 2).length;
+        $('#c-statebar').innerHTML = `<button class="btn sm pri" data-st="all">Pick all ${rows.length}</button>${big && big < rows.length ? `<button class="btn sm" data-st="big">${big} big cities</button>` : ''}<button class="btn sm" data-st="top25">Top 25</button>`;
+        $$('#c-statebar [data-st]').forEach(b => b.onclick = () => {
+          F.places = F.places.filter(p => p.region !== F.state);
+          const pick = b.dataset.st === 'all' ? rows : b.dataset.st === 'big' ? rows.filter(c => c.tier <= 2) : rows.slice(0, 25);
+          pick.forEach(c => F.places.push(toPlace(c))); buzz(); drawCities(); est();
+        });
+      } else $('#c-statebar').innerHTML = '';
+    }
+    // picked places: one chip per state when many
+    const grp = {}; F.places.forEach(p => (grp[p.region || p.country] = grp[p.region || p.country] || []).push(p));
+    $('#c-sel').innerHTML = Object.entries(grp).map(([g, ps]) => ps.length > 6
+      ? `<span class="chip on" data-rmg="${esc(g)}">${esc(g)} · ${ps.length} places <span class="x">×</span></span>`
+      : ps.map(p => `<span class="chip on" data-rm="${esc(placeKey(p))}">${esc(p.label)}${F.market === 'global' ? ` <span class="small" style="opacity:.7">${esc(p.country)}</span>` : ''} <span class="x">×</span></span>`).join('')).join('');
     $$('#c-sel [data-rm]').forEach(c => c.onclick = () => { F.places = F.places.filter(p => placeKey(p) !== c.dataset.rm); drawCities(); est(); });
+    $$('#c-sel [data-rmg]').forEach(c => c.onclick = () => { F.places = F.places.filter(p => (p.region || p.country) !== c.dataset.rmg); drawCities(); est(); });
     $('#cn').textContent = F.places.length ? `${F.places.length} picked` : '';
     const q = ($('#c-q').value || '').trim().toLowerCase();
-    let list = o.cities.filter(c => inMarket(c) && (q ? c.name.toLowerCase().includes(q) || (c.city || '').toLowerCase().includes(q) : (F.allCities || c.tier === 1)));
-    list = list.filter(c => !F.places.some(p => placeKey(p) === c.name + '|' + c.country)).slice(0, q ? 40 : 60);
+    let list = india && F.state && !q ? stRows(F.state)
+      : o.cities.filter(c => inMarket(c) && (q ? c.name.toLowerCase().includes(q) || (c.city || '').toLowerCase().includes(q) : (F.allCities || c.tier === 1)));
+    list = list.filter(c => !F.places.some(p => placeKey(p) === c.name + '|' + c.country)).slice(0, q ? 40 : india && F.state ? 400 : 60);
     let html = list.map(c => `<span class="chip" data-c="${c.id}">${esc(c.name)}${F.market === 'global' && F.country === '*' ? ` <span class="faint small">${esc(c.country)}</span>` : ''}</span>`).join('');
     if (q && !o.cities.some(c => c.name.toLowerCase() === q && inMarket(c))) html = `<button class="btn sm pri" id="c-add">${ic('plus', 'sm')} Add “${esc($('#c-q').value.trim())}”${F.market === 'global' ? (F.country !== '*' ? ' in ' + esc(F.country) : '') : ''}</button>` + html;
     $('#c-list').innerHTML = html || '<span class="small faint">Type to find more cities.</span>';
-    $$('#c-list [data-c]').forEach(ch => ch.onclick = () => { const c = o.cities.find(x => x.id == ch.dataset.c); F.places.push({ label: c.name, city: c.city, country: c.country }); buzz(6); drawCities(); est(); });
+    $$('#c-list [data-c]').forEach(ch => ch.onclick = () => { const c = o.cities.find(x => x.id == ch.dataset.c); F.places.push(toPlace(c)); buzz(6); drawCities(); est(); });
     if ($('#c-add')) $('#c-add').onclick = async () => {
       const name = $('#c-q').value.trim();
       if (F.market === 'global' && F.country === '*') { toast('Pick the country first (above)', true); return; }
       const country = F.market === 'india' ? 'India' : F.country;
-      await api('/api/cities', { body: { names: name, country } });
+      await api('/api/cities', { body: { names: name, country, region: country === 'India' ? F.state : '' } });
       const o2 = await api('/api/m/search_options'); o.cities = o2.cities;
       const c = o.cities.find(x => x.name.toLowerCase() === name.toLowerCase() && x.country === country);
-      F.places.push(c ? { label: c.name, city: c.city, country: c.country } : { label: name, city: name, country });
+      F.places.push(c ? toPlace(c) : { label: name, city: name, country, region: country === 'India' ? F.state : '' });
       $('#c-q').value = ''; drawCities(); est(); toast(`“${name}” saved to your cities`);
     };
   };
@@ -611,7 +638,8 @@ routes.find = async () => {
   const est = () => {
     const n = (1 + F.extra.length) * F.keywords.length * F.places.length;
     const mins = Math.round(n * (0.6 + F.limit / 60) * (F.enrich ? 1.6 : 1));
-    $('#f-est').innerHTML = n ? `<b>${n}</b> search${n > 1 ? 'es' : ''} · about ${mins < 60 ? mins + ' min' : (mins / 60).toFixed(1) + ' h'}${n > 60 ? '<br><span style="color:var(--amber)">That is a lot — fewer at a time is friendlier to the sites</span>' : ''}` : 'Pick keywords and cities';
+    const dur = mins < 60 ? mins + ' min' : mins < 1440 ? (mins / 60).toFixed(1) + ' h' : (mins / 1440).toFixed(1) + ' days nonstop';
+    $('#f-est').innerHTML = n ? `<b>${n.toLocaleString('en-IN')}</b> search${n > 1 ? 'es' : ''} · about ${dur}${n > 300 ? '<br><span style="color:var(--amber)">Big run: biggest cities go first. You can stop it and press Resume later — finished searches are skipped.</span>' : n > 60 ? '<br><span style="color:var(--amber)">A long run — it can be stopped and resumed</span>' : ''}` : 'Pick keywords and cities';
     $('#f-go').disabled = !n; $('#f-save').disabled = !n;
     $('#f-optsum').textContent = [F.enrich && 'websites', F.market === 'india' && F.xIM && 'IndiaMART', F.market === 'india' && F.xJD && 'JustDial', ...F.extra].filter(Boolean).join(', ');
     saveF();
@@ -711,11 +739,13 @@ routes.job = async ([id]) => {
         ${j.status === 'paused' ? `<div class="notice warn" style="margin:12px 0 0">✋ A website is asking “are you human?”. Solve it in the browser window on the laptop — the search waits up to 4 minutes.</div>` : ''}
         <div class="stats" style="margin-top:12px;grid-template-columns:repeat(3,1fr)"><div><b>${fmtN(j.found)}</b><span>found</span></div><div><b>${fmtN(j.added)}</b><span>new</span></div><div><b>${fmtN(j.merged)}</b><span>updated</span></div></div>
         ${live ? `<button class="btn red block" style="margin-top:12px" id="j-cancel">Stop this search</button>` : ''}
+        ${!live && j.type === 'scrape' && ['error', 'cancelled'].includes(j.status) && j.progress < j.total ? `<button class="btn pri block" style="margin-top:12px" id="j-resume">Resume — skip finished searches</button>` : ''}
       </div>
       ${r.leads.length ? `<div class="section-h"><h2>New leads</h2><span class="small muted">best first</span></div><div class="list">${r.leads.map(leadRow).join('')}</div>
         <div class="row" style="margin-top:10px"><button class="btn grow" id="j-call">${ic('phone', 'sm')} Call these</button><button class="btn grow" id="j-share">${ic('share', 'sm')} Share Excel</button></div>` : ''}
       <details class="fold card" style="margin-top:14px"><summary>Laptop log</summary><div class="log" style="margin-top:10px">${esc(j.log || 'Nothing yet.')}</div></details>`;
     bindLeadRows($('#main'));
+    if ($('#j-resume')) $('#j-resume').onclick = async () => { const r = await api(`/api/jobs/${id}/resume`, { body: {} }); toast('Resuming on your laptop'); go('#/job/' + r.id); };
     if ($('#j-cancel')) $('#j-cancel').onclick = async () => { if (await confirmSheet('Stop this search?', 'Leads found so far are kept.', 'Stop search', 'red')) { await api(`/api/jobs/${id}/cancel`, { body: {} }); draw(); } };
     if ($('#j-call')) $('#j-call').onclick = () => startSession(r.leads.filter(l => l.phone).map(l => l.id), 'New leads from this search');
     if ($('#j-share')) $('#j-share').onclick = () => shareExcel(`ids=${r.leads.map(l => l.id).join(',')}`, 'new-leads');

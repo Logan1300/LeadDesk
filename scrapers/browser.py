@@ -74,9 +74,9 @@ class Browser:
 
     # ---------------------------------------------------------------- helpers
     def hint(self, label=None):
-        """(city, country) to stamp on leads found by the current search."""
+        """(city, country, state) to stamp on leads found by the current search."""
         p = self.place or {}
-        return (p.get("city") or label or None), (p.get("country") or None)
+        return (p.get("city") or label or None), (p.get("country") or None), (p.get("state") or None)
 
     def log(self, msg):
         if self.ctx:

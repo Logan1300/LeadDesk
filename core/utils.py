@@ -52,6 +52,24 @@ for _label, _c, _r, _country, _t in GLOBAL_CITIES:
 _country_lookup = {c.lower(): c for c in COUNTRIES}
 _country_lookup.update(COUNTRY_ALIASES)
 _country_regex = re.compile(r"(?<![A-Za-z])(" + "|".join(sorted((re.escape(k) for k in _country_lookup), key=len, reverse=True)) + r")(?![A-Za-z])", re.I)
+# every Indian state's cities (core/india.py), for recognising cities in addresses
+from .india import STATES_CITIES  # noqa: E402
+# city names that are also common words in Indian addresses / shop names: still searchable, but never "detected"
+_AMBIGUOUS = {"nagar", "mandi", "sagar", "puri", "mau", "una", "mahe", "lanka", "lar", "mon", "mul", "pen", "ron",
+              "wadi", "wai", "rau", "obra", "anand", "hassan", "banda", "rath", "taki", "loha", "sira", "sandi", "patti",
+              "rania", "mundi", "nagla", "arvi", "khair", "kadi", "lahar", "barh", "suri", "tura", "tuni", "akot", "adyar",
+              "pali", "dhar", "saran", "sihor", "nagari", "purna", "purwa", "piro", "soro", "rajam", "mansa", "gaya",
+              "diu", "shahabad", "ramnagar", "lalganj", "sonepur", "bilaspur", "hamirpur", "pratapgarh", "aurangabad"}
+_city_states = {}
+for _c, _s, _t in CITIES:
+    _city_states.setdefault(_c, set()).add(_s)
+for _s, _rows in STATES_CITIES.items():
+    for _label, _c, _t in _rows:
+        _city_states.setdefault(_c, set()).add(_s)
+        _city_state.setdefault(_c, _s)
+        _city_country.setdefault(_c, "India")
+        if _c.lower() not in _city_lookup and _c.lower() not in _AMBIGUOUS and len(_c) > 3:
+            _city_lookup[_c.lower()] = _c
 _city_regex = re.compile(r"\b(" + "|".join(sorted((re.escape(k) for k in _city_lookup), key=len, reverse=True)) + r")\b", re.I)
 _state_regex = re.compile(r"\b(" + "|".join(re.escape(s) for s in sorted(INDIAN_STATES, key=len, reverse=True)) + r")\b", re.I)
 
@@ -354,14 +372,31 @@ def name_key(name):
 
 
 def find_city(text):
+    """City named in an address. Addresses end with the city, so the last mention wins; if the address also names
+    a state, the last city that belongs to that state wins (e.g. 'Udaipur, Tripura' vs 'Udaipur, Rajasthan')."""
     if not text:
         return None
-    m = None
-    for m in _city_regex.finditer(text):
-        pass  # take the LAST city mention (addresses end with the city)
-    if m:
-        return _city_lookup[m.group(1).lower()]
-    return None
+    found = [_city_lookup[m.group(1).lower()] for m in _city_regex.finditer(text)]
+    if not found:
+        return None
+    sm = None
+    for sm in _state_regex.finditer(text):
+        pass
+    if sm:
+        state = next((x for x in INDIAN_STATES if x.lower() == sm.group(1).lower()), None)
+        in_state = [c for c in found if state in _city_states.get(c, ())]
+        if in_state:
+            return in_state[-1]
+    return found[-1]
+
+
+def find_state_of(city, text=None):
+    """State for a known city; when the city name exists in several states, use the address to decide."""
+    states = _city_states.get(city) or set()
+    if len(states) == 1:
+        return next(iter(states))
+    st = find_state(text) if text else None
+    return st if st in states else _city_state.get(city)
 
 
 def canonical_country(c):

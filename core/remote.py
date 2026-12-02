@@ -243,7 +243,7 @@ ALLOW = [
     ("GET", rf"/api/(jobs|call_script)/{_ID}"),
     ("POST", r"/api/(leads|tasks|jobs|keywords|cities|import/paste|leads/bulk)"),
     ("POST", rf"/api/leads/{_ID}/(activity|email|enrich)"),
-    ("POST", rf"/api/jobs/{_ID}/cancel"),
+    ("POST", rf"/api/jobs/{_ID}/(cancel|resume)"),
     ("PATCH", rf"/api/(leads|tasks)/{_ID}"),
     ("DELETE", rf"/api/tasks/{_ID}"),
     ("GET|POST|PATCH|DELETE", r"/api/m/(?!admin).*"),

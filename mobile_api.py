@@ -11,7 +11,7 @@ from flask import Blueprint, Response, g, jsonify, redirect, request, send_from_
 from core import cloudflare, db, emailer, notifier, power, push, qr, remote
 from core.library import SEGMENTS
 
-VERSION = "4.2"
+VERSION = "4.2.1"
 MOBILE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "m")
 bp = Blueprint("mobile", __name__)
 H = {}  # helpers handed over by app.py: lead_view, lead_filter

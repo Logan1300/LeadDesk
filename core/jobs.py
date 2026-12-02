@@ -68,27 +68,70 @@ def create_job(type_, params):
 
 
 # ------------------------------------------------------------------ job types
+def _city_row(label, country):
+    return db.q("SELECT * FROM cities WHERE name=? AND country=? LIMIT 1", (label, country), one=True) or \
+        db.q("SELECT * FROM cities WHERE name=? ORDER BY country='India' DESC LIMIT 1", (label,), one=True) or {}
+
+
 def _places(p):
-    """Search places from job params: [{"label","city","country"}]; older jobs sent plain city names."""
+    """Search places from job params: [{"label","city","country"}]; older jobs sent plain city names.
+    Each place is completed from the cities table with its state (region) and tier."""
     places = []
     for c in p.get("places") or []:
         if isinstance(c, dict) and (c.get("label") or c.get("city")):
-            places.append({"label": c.get("label") or c.get("city"), "city": c.get("city") or c.get("label"),
-                           "country": c.get("country") or "India"})
+            label = c.get("label") or c.get("city")
+            country = c.get("country") or "India"
+            row = _city_row(label, country)
+            places.append({"label": label, "city": c.get("city") or row.get("city") or label, "country": country,
+                           "region": c.get("region") or row.get("region") or "", "tier": int(row.get("tier") or c.get("tier") or 2)})
     for c in p.get("cities") or []:
         if isinstance(c, str) and c.strip():
-            row = db.q("SELECT * FROM cities WHERE name=? ORDER BY country='India' DESC LIMIT 1", (c.strip(),), one=True)
-            places.append({"label": c.strip(), "city": (row or {}).get("city") or c.strip(),
-                           "country": (row or {}).get("country") or p.get("country") or "India"})
-    return places or [{"label": "", "city": None, "country": p.get("country") or "India"}]
+            row = _city_row(c.strip(), p.get("country") or "India")
+            places.append({"label": c.strip(), "city": row.get("city") or c.strip(),
+                           "country": row.get("country") or p.get("country") or "India",
+                           "region": row.get("region") or "", "tier": int(row.get("tier") or 2)})
+    return places or [{"label": "", "city": None, "country": p.get("country") or "India", "region": "", "tier": 1}]
+
+
+def _ambiguous_in_india(city):
+    try:
+        from core.utils import _city_states
+        return len(_city_states.get(city) or ()) > 1
+    except Exception:
+        return False
 
 
 def _place_text(pl):
+    """What is typed after 'in' on Google Maps. Small Indian towns get their state added ('Lalganj, Bihar') because
+    many town names exist in several states; big cities stay as they are (so earlier searches are still recognised)."""
     if not pl["label"]:
         return ""
-    if pl["country"] == "India" or pl["country"].lower() in pl["label"].lower():
+    if pl["country"] == "India":
+        region = pl.get("region") or ""
+        if region and "," not in pl["label"] and region.lower() != pl["label"].lower() \
+                and (pl.get("tier", 2) >= 3 or _ambiguous_in_india(pl.get("city") or pl["label"])):
+            return f"{pl['label']}, {region}"
+        return pl["label"]
+    if pl["country"].lower() in pl["label"].lower():
         return pl["label"]
     return f"{pl['label']}, {pl['country']}"
+
+
+def _ordered(sources, keywords, places):
+    """Search order for big runs: biggest cities first with every keyword (most valuable keywords first), then the
+    next tier of cities, and so on — so a long state-wide run delivers the best leads first."""
+    prio = {r["keyword"]: r["priority"] for r in db.q("SELECT keyword, priority FROM keywords")}
+    kws = sorted(enumerate(keywords), key=lambda x: (prio.get(x[1].lower(), 2), x[0]))
+    pls = sorted(enumerate(places), key=lambda x: (x[1].get("tier", 2), x[0]))
+    tiers = sorted({pl.get("tier", 2) for _, pl in pls})
+    out = []
+    for t in tiers:
+        for s in sources:
+            for _, k in kws:
+                for _, pl in pls:
+                    if pl.get("tier", 2) == t:
+                        out.append((s, k, pl))
+    return out
 
 
 def run_scrape(ctx, p):
@@ -102,7 +145,7 @@ def run_scrape(ctx, p):
     places = _places(p)
     limit = int(p.get("limit", 40))
     skip_days = int(p.get("skip_recent_days", 30))
-    combos = [(s, k, pl) for s in sources for k in keywords for pl in places]
+    combos = _ordered(sources, keywords, places)
     ctx.log(f"Plan: {len(sources)} source(s) × {len(keywords)} keyword(s) × {len(places)} place(s) = {len(combos)} searches")
     try:
         with Browser(ctx) as b:
@@ -120,7 +163,7 @@ def run_scrape(ctx, p):
                         ctx.log(f"↷ skip {SOURCES[s].label} “{k}” {c} (already searched on {done['ran_at'][:10]})")
                         continue
                 ctx.log(f"→ {SOURCES[s].label}: “{k}” {('in ' + c) if c else ''}")
-                b.place = {"label": c, "city": pl["city"], "country": pl["country"]}
+                b.place = {"label": c, "city": pl["city"], "country": pl["country"], "state": pl.get("region") if pl["country"] == "India" else None}
                 before = ctx.counts["found"]
                 try:
                     recs = SOURCES[s].search(b, k, c, limit) or []
