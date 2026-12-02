@@ -1,0 +1,80 @@
+"""First-run setup: keywords, templates, a default email sequence and sensible settings."""
+import json
+
+from . import db
+from .library import CALL_SCRIPTS, CITIES, DEFAULT_TEMPLATES, KEYWORDS, MARKET_OF_INDIA_TEMPLATES
+from .world import GLOBAL_CITIES, GLOBAL_KEYWORDS, GLOBAL_TEMPLATES, INDIA_EXTRA_KEYWORDS, INDIA_TRADE_AREAS
+
+SEED_VERSION = 2
+
+DEFAULT_PROFILE = {
+    "company": "Shri Ishan Industries", "sender_name": "Manuraj Verma", "phone": "", "email": "", "website": "",
+    "products": "Hing Powder, Hing Dana and Hing Premium", "city": "Delhi",
+}
+DEFAULT_SCRAPER = {
+    "headless": False, "browser_channel": "auto", "delay_min": 2, "delay_max": 5, "maps_open_each_place": True,
+    "open_profiles": True, "max_profiles_per_search": 25, "find_websites": True, "guess_emails": False,
+    "default_limit": 40,
+    # cross-check: look Google Maps leads up on B2B directories to add GST, TrustSEAL, ratings and verification
+    "crosscheck_indiamart": True, "crosscheck_justdial": False, "crosscheck_max": 40,
+    "crosscheck_segments": ["hing_trade", "spice_manufacturer", "namkeen_snacks", "spice_wholesaler", "pickle_papad",
+                            "food_processing", "exporter_importer", "food_importer", "ayurveda_pharma", "institutional",
+                            "retail_chain", "caterer", "other"],
+}
+
+
+def seed():
+    db.init_db()
+    if not db.get_setting("seeded"):
+        for k, seg, pr in KEYWORDS:
+            db.x("INSERT OR IGNORE INTO keywords(keyword, segment, priority, active) VALUES(?,?,?,1)", (k, seg, pr))
+        ids = {}
+        for t in DEFAULT_TEMPLATES:
+            ids[t["name"]] = db.insert("templates", {**t, "created_at": db.now(), "updated_at": db.now()})
+        steps = [
+            {"day": 0, "template_id": "auto"},
+            {"day": 3, "template_id": ids["Follow-up 1 — bump"]},
+            {"day": 7, "template_id": ids["Follow-up 2 — value + sample"]},
+            {"day": 14, "template_id": ids["Follow-up 3 — close the loop"]},
+        ]
+        db.insert("sequences", {"name": "Standard 4-touch (intro + 3 follow-ups)", "active": 1,
+                                "steps": json.dumps(steps), "created_at": db.now()})
+        db.set_setting("profile", DEFAULT_PROFILE)
+        db.set_setting("scraper", DEFAULT_SCRAPER)
+        db.set_setting("call_scripts", CALL_SCRIPTS)
+        db.set_setting("seeded", True)
+    if (db.get_setting("seed_version", 1) or 1) < 2:
+        seed_v2()
+    # settings added in later versions
+    sc = db.get_setting("scraper", {}) or {}
+    for k, v in DEFAULT_SCRAPER.items():
+        sc.setdefault(k, v)
+    db.set_setting("scraper", sc)
+
+
+def seed_v2():
+    """Global markets, cities table, market-aware templates. Safe to run on an existing database."""
+    for c, st, tier in CITIES:
+        db.x("INSERT OR IGNORE INTO cities(name, city, region, country, tier, active) VALUES(?,?,?,?,?,1)",
+             (c, c, st, "India", tier))
+    for name, c, st, tier in INDIA_TRADE_AREAS:
+        db.x("INSERT OR IGNORE INTO cities(name, city, region, country, tier, active) VALUES(?,?,?,?,?,1)",
+             (name, c, st, "India", tier))
+    for name, c, region, country, tier in GLOBAL_CITIES:
+        db.x("INSERT OR IGNORE INTO cities(name, city, region, country, tier, active) VALUES(?,?,?,?,?,1)",
+             (name, c, region, country, tier))
+    db.x("UPDATE keywords SET market='india' WHERE market IS NULL OR market=''")
+    for k, seg, pr, market in GLOBAL_KEYWORDS + INDIA_EXTRA_KEYWORDS:
+        cur = db.q("SELECT id, market FROM keywords WHERE keyword=?", (k,), one=True)
+        if cur:  # same words used in India and abroad (e.g. "spice wholesaler")
+            if cur["market"] != market:
+                db.x("UPDATE keywords SET market='both' WHERE id=?", (cur["id"],))
+        else:
+            db.x("INSERT INTO keywords(keyword, segment, priority, active, market) VALUES(?,?,?,1,?)", (k, seg, pr, market))
+    for name, market in MARKET_OF_INDIA_TEMPLATES.items():
+        db.x("UPDATE templates SET market=? WHERE name=? AND (market IS NULL OR market='')", (market, name))
+    for t in GLOBAL_TEMPLATES:
+        if not db.q("SELECT id FROM templates WHERE name=?", (t["name"],), one=True):
+            db.insert("templates", {**t, "created_at": db.now(), "updated_at": db.now()})
+    db.x("UPDATE leads SET country='India' WHERE country IS NULL OR country=''")
+    db.set_setting("seed_version", SEED_VERSION)

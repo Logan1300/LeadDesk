@@ -1,0 +1,28 @@
+{
+  "name": "LeadDesk",
+  "short_name": "LeadDesk",
+  "description": "Your hing lead engine — control the laptop, call leads, follow up.",
+  "id": "/m/",
+  "start_url": "/m/#/home",
+  "scope": "/m/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#EDEFEA",
+  "theme_color": "#C2410C",
+  "categories": ["business", "productivity"],
+  "icons": [
+    { "src": "/m/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/m/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/m/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Start calling", "short_name": "Call", "url": "/m/#/call", "icons": [{ "src": "/m/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "New search", "short_name": "Search", "url": "/m/#/find", "icons": [{ "src": "/m/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Follow-ups", "short_name": "Follow-ups", "url": "/m/#/agenda", "icons": [{ "src": "/m/icons/icon-192.png", "sizes": "192x192" }] }
+  ],
+  "share_target": {
+    "action": "/m/share",
+    "method": "GET",
+    "params": { "title": "title", "text": "text", "url": "url" }
+  }
+}

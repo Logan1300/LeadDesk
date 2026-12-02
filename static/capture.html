@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Send to LeadDesk</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/static/style.css">
+<style>body{padding:18px;overflow:auto;height:auto}</style></head>
+<body>
+<div class="row" style="margin-bottom:10px"><div class="brand" style="padding:0"><div class="logo">L</div></div><h2 style="margin:0;font-size:18px">Send to LeadDesk</h2><span class="spacer"></span><a href="/" target="_blank" class="small">Open LeadDesk ↗</a></div>
+<div id="status" class="notice info">Waiting for the page you were viewing…</div>
+<div id="result"></div>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => (s ?? '').toString().replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let payload = null, got = false;
+function ready(target) { try { (target || window.opener).postMessage('leaddesk-ready', '*'); } catch (e) {} }
+window.addEventListener('message', e => {
+  const d = e.data || {};
+  if (d.ping) { ready(e.source); return; }
+  if (d.html && d.url && !got) { got = true; payload = d; preview(); }
+});
+ready();
+setTimeout(() => { if (!got) $('#status').outerHTML = `<div id="status" class="notice warn">No page received. Some sites (like Google) block this. Use <b>Import &amp; capture → Paste text</b> in LeadDesk instead, or use the built-in Google Maps search.</div>`; }, 5000);
+async function post(body) {
+  const r = await fetch('/api/capture', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  return r.json();
+}
+async function preview() {
+  $('#status').textContent = 'Reading ' + payload.url.slice(0, 80) + '…';
+  const r = await post({ ...payload, preview: true });
+  if (!r.ok) { $('#status').className = 'notice warn'; $('#status').textContent = r.error; return; }
+  const rows = r.rows || [];
+  $('#status').className = rows.length ? 'notice ok' : 'notice warn';
+  $('#status').innerHTML = rows.length ? `Found <b>${rows.length}</b> business(es) on this page (${esc(r.source)}). Untick any you don't want.` : 'No businesses found on this page. Scroll so the results are visible and try again, or use Paste text.';
+  if (!rows.length) return;
+  $('#result').innerHTML = `<div class="row" style="margin-bottom:8px"><input type="text" id="kw" placeholder="Search keyword / tag (optional)" style="flex:1"><button class="btn pri" id="save">Save ${rows.length} lead(s)</button></div>
+  <div class="tbl-wrap" style="max-height:none"><table class="tbl"><thead><tr><th><input type="checkbox" id="all" checked></th><th>Business</th><th>Phone</th><th>Email / website</th><th>City</th></tr></thead><tbody>
+  ${rows.map((x, i) => `<tr><td><input type="checkbox" class="pick" data-i="${i}" checked></td><td><b>${esc(x.name)}</b><div class="sub">${esc((x.category || x.description || '').slice(0, 90))}</div></td>
+  <td class="small">${esc((x.phones || []).slice(0, 2).join(', '))}</td><td class="small">${esc((x.emails || [])[0] || x.website || '')}</td><td class="small">${esc(x.city || '')}</td></tr>`).join('')}</tbody></table></div>`;
+  $('#all').onchange = e => document.querySelectorAll('.pick').forEach(c => c.checked = e.target.checked);
+  $('#save').onclick = async () => {
+    const keep = [...document.querySelectorAll('.pick')].filter(c => c.checked).map(c => +c.dataset.i);
+    $('#save').disabled = true; $('#save').textContent = 'Saving…';
+    const r = await post({ ...payload, keep, keyword: $('#kw').value.trim() || null });
+    if (!r.ok) { $('#save').disabled = false; $('#save').textContent = 'Save'; alert(r.error); return; }
+    const added = r.added, merged = r.merged;
+    $('#result').innerHTML = `<div class="notice ok">✓ Saved: <b>${added}</b> new, <b>${merged}</b> merged into existing leads. You can close this window.</div>`;
+    setTimeout(() => window.close(), 2500);
+  };
+}
+</script>
+</body></html>
