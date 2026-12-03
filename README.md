@@ -136,6 +136,15 @@ gate for remote use, and protection of the laptop app against requests from othe
 **4.1:** phone access without a domain (free workers.dev address, set up in one go), and the local AI now detects your
 graphics card (e.g. GTX 1650), recommends a model that fits it and has a speed test.
 **4.2:** phone access with **no card** (no Zero Trust needed), and step-by-step Ollama setup below.
+**4.2.7: effort by grade (research playbook).** A leads (65+): 6 tries — Day 1 morning, Day 1 afternoon, Day 3,
+Day 5 morning, Day 7, Day 9 — then 60 days' rest (or until 1 September), then 2 more tries, then stop. B leads: 4 tries
+(Day 1, 2 morning, 4, 6). C leads: 2 tries (Day 1, Day 3 morning). D leads: never called, printed or messaged.
+Main calling time 3–5:30 pm, backup 10–11 am (Indian pickup is lowest 11 am–3 pm); Saturdays mornings only; no Sundays
+or the lead's weekly closing day (set it on the lead). One WhatsApp intro after the 2nd missed call. "Busy" is redialled
+~2 h later without using a try. The plan is fixed by the grade at the first call; enquiries (tag "enquiry") get the A
+plan. Sheets show each lead's grade, its boxes, when to call and a one-line reason for calling; tick M / A for when you
+called, and the result entry uses it, so the time-of-day results are real.
+
 **4.2.6: the call plan + Today's calls.** Research on ~3.5 million leads: 93% of leads that became customers
 were first reached by the 6th call attempt, and only 7% after that. So every lead that doesn't pick up follows a plan:
 try 1 Day 1 morning, try 2 Day 1 afternoon, then Day 2, Day 4, Day 7, Day 14 (moving between 11 am and 4 pm, no

@@ -178,7 +178,8 @@ def conn():
 # columns added after the first release — added to existing databases automatically
 MIGRATIONS = {
     "leads": [("country", "TEXT"), ("ratings", "TEXT DEFAULT '{}'"), ("rep_score", "INTEGER DEFAULT 0"),
-              ("crosschecked_at", "TEXT"), ("plan_status", "TEXT DEFAULT ''")],
+              ("crosschecked_at", "TEXT"), ("plan_status", "TEXT DEFAULT ''"),
+              ("plan_grade", "TEXT"), ("plan_started_at", "TEXT"), ("weekly_off", "INTEGER")],
     "keywords": [("market", "TEXT DEFAULT 'india'")],
     "templates": [("market", "TEXT DEFAULT ''")],
 }

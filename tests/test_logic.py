@@ -14,11 +14,11 @@ def test_followup_slots():
     tue_morning = datetime(2026, 11, 3, 10, 15)          # Tuesday
     assert A.followup_time("no_answer", tue_morning) == datetime(2026, 11, 3, 16, 0)
     tue_eve = datetime(2026, 11, 3, 16, 30)
-    assert A.followup_time("no_answer", tue_eve) == datetime(2026, 11, 4, 11, 0)
+    assert A.followup_time("no_answer", tue_eve) == datetime(2026, 11, 4, 10, 0)
     sat_eve = datetime(2026, 11, 7, 17, 0)               # Saturday → skips Sunday
-    assert A.followup_time("switched_off", sat_eve) == datetime(2026, 11, 9, 11, 0)
+    assert A.followup_time("switched_off", sat_eve) == datetime(2026, 11, 9, 10, 0)
     assert A.followup_time("busy", datetime(2026, 11, 3, 11, 0)) == datetime(2026, 11, 3, 13, 0)
-    assert A.followup_time("interested", tue_morning) == datetime(2026, 11, 5, 11, 0)
+    assert A.followup_time("interested", tue_morning) == datetime(2026, 11, 4, 16, 0)   # playbook: next day, afternoon
     assert A.followup_time("not_interested", tue_morning) is None
 
 
@@ -33,17 +33,20 @@ def _log(lid, **body):
 
 def test_unanswered_streak_and_parking():
     lid = _lead("Streak Test Foods", phone="98111 00001")
+    db.update("leads", lid, {"grade": "A"})              # an A lead: 6 tries, rest, 2 more, stop
     for i in range(5):
         l = _log(lid, outcome="no_answer")
-    assert l["call_attempts"] == 5 and l["plan"]["label"].startswith("Try 6 of 6")
-    l = _log(lid, outcome="no_answer")                    # 6th in a row → rests (call plan), count starts again
+    assert l["call_attempts"] == 5 and l["plan"]["label"].startswith("A plan · try 6 of 6")
+    assert any(t["type"] == "whatsapp" and not t["done"] for t in l["tasks"])   # WhatsApp intro after the 2nd miss
+    l = _log(lid, outcome="no_answer")                    # 6th in a row → rests, count starts again
     assert l["call_attempts"] == 0 and l["plan_status"] == "resting"
-    open_t = [t for t in l["tasks"] if not t["done"]]
-    assert len(open_t) == 1 and "6 tries" in open_t[0]["title"]
-    l = _log(lid, outcome="no_answer")                    # the try after the rest is not answered either → stop
+    open_calls = [t for t in l["tasks"] if not t["done"] and t["type"] == "call"]
+    assert len(open_calls) == 1 and "rest over" in open_calls[0]["title"]
+    _log(lid, outcome="no_answer")
+    l = _log(lid, outcome="no_answer")                    # both tries after the rest unanswered → stop
     assert l["plan_status"] == "stopped" and not [t for t in l["tasks"] if not t["done"] and t["type"] == "call"]
-    l = _log(lid, outcome="call_back")                    # answered → stays 0, one follow-up only
-    assert l["call_attempts"] == 0 and sum(1 for t in l["tasks"] if not t["done"]) == 1
+    l = _log(lid, outcome="call_back")                    # answered → plan resets, one follow-up only
+    assert l["call_attempts"] == 0 and l["plan_status"] == "" and sum(1 for t in l["tasks"] if not t["done"] and t["type"] == "call") == 1
 
 
 def test_wrong_number_without_backup_leaves_queue():

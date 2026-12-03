@@ -587,9 +587,9 @@ routes.sheets = async (id) => {
     <div class="card"><h3>Today's calls</h3>
       <div class="stats-row">
         <div><b style="color:${c.late ? 'var(--red)' : 'inherit'}">${fmtN(c.due)}</b><span>follow-ups due${c.late ? ` (${fmtN(c.late)} late)` : ''}</span></div>
-        <div><b>${fmtN(c.fresh)}</b><span>fresh leads not called yet</span></div>
+        <div><b>${fmtN(c.fresh)}</b><span>fresh leads not called yet (A ${fmtN(c.fresh_by_grade.A)} · B ${fmtN(c.fresh_by_grade.B)} · C ${fmtN(c.fresh_by_grade.C)})</span></div>
         <div><b>${fmtN(c.trying)}</b><span>being tried (no answer yet)</span></div></div>
-      <p class="small muted" style="margin:10px 0">A sheet has every follow-up that is due first, then fresh leads — best first, grouped by category. Each row shows which try it is.</p>
+      <p class="small muted" style="margin:10px 0">A sheet has every follow-up that is due first, then fresh A, then B, then C leads (D never), grouped by category. Each row shows its grade, which try it is and when to call (morning or afternoon).</p>
       <div class="row" style="gap:10px;flex-wrap:wrap">
         <label class="small">Callers <input type="text" id="t-callers" value="${esc(C.callers)}" placeholder="e.g. Amit, Rahul (optional)" style="width:220px"></label>
         <label class="small">Leads per caller <input type="number" id="t-per" value="${C.per}" min="5" max="200" style="width:70px"></label></div>
@@ -599,16 +599,22 @@ routes.sheets = async (id) => {
         <span class="spacer"></span><button class="btn" id="t-prev">Preview</button><button class="btn pri" id="t-go">🖨 Print today's sheets</button></div>
       <p class="small muted" style="margin:8px 0 0">Fresh leads follow your Leads page filters (e.g. only grade A + B, or one category). Leads that are Won, Lost, stopped or do-not-call are never included.</p>
     </div>
-    <div class="card"><h3>The call plan <span class="small muted" style="font-weight:400">for leads that don't pick up</span></h3>
-      <div class="plan-steps">${r.schedule.map((d, i) => `<span><b>Try ${i + 1}</b>${esc(d.replace('later', '(later)'))}</span>`).join('')}
-        ${p.rest_days && p.after_rest ? `<span class="rest"><b>Rest</b>${p.rest_days} days</span><span><b>+${p.after_rest} tr${p.after_rest > 1 ? 'ies' : 'y'}</b>after rest</span>` : ''}<span class="stop"><b>Stop</b>leave the contact</span></div>
-      <p class="small muted" style="margin:10px 0 6px">Why: in a study of about 3.5 million leads, 93% of the leads that became customers were first reached by the 6th call — and only 7% after that. Talking to someone starts the count again. Tries move between 11 am and 4 pm; no Sundays.</p>
+    <div class="card"><h3>The call plan <span class="small muted" style="font-weight:400">— effort by grade, for leads that don't pick up</span></h3>
+      ${['A', 'B', 'C'].map(g => { const p = r.plans[g]; return `<div class="plan-row"><span class="gb g${g}">${g}</span><div class="plan-steps">
+        ${r.described[g].map((d, i) => `<span${i + 1 === p.wa_after ? ' class="wa-after"' : ''}><b>Try ${i + 1}${i + 1 === p.wa_after ? ' 💬' : ''}</b>${esc(d)}</span>`).join('')}
+        ${p.rest_days && p.retry.length ? `<span class="rest"><b>Rest</b>${p.rest_days} days</span><span><b>+${p.retry.length} tries</b>after rest</span>` : ''}<span class="stop"><b>Stop</b></span></div></div>`; }).join('')}
+      <div class="plan-row"><span class="gb gD">D</span><div class="small muted" style="padding-top:6px">Never called, printed or messaged — kept in your list and looked at again only if their details change. ${c.skipped_d ? `<b>${fmtN(c.skipped_d)}</b> leads skipped.` : ''}</div></div>
+      <p class="small muted" style="margin:10px 0 6px">💬 = one plain WhatsApp introduction after that try is missed. Main calling time <b>3–5:30 pm</b>, backup <b>10–11 am</b> (Indian pickup is lowest 11 am–3 pm); Saturdays mornings only; no Sundays or the lead's weekly closing day. “Busy” is redialled ~2 h later and doesn't use up a try. Enquiries (tag <i>enquiry</i>) always get the A plan.
+        Why: 93% of leads that became customers were first reached by the 6th call; for cold lists the sweet spot is ~3 tries, 1–2 days apart — so effort falls with the grade.</p>
       <p class="small" style="margin:6px 0">Right now: <b>${fmtN(c.resting)}</b> resting · <b>${fmtN(c.stopped)}</b> stopped (<a href="#/leads">see Leads</a>)</p>
-      <details class="adv"><summary>Change the plan</summary><div style="margin-top:8px">
-        <label class="small">Days between tries <input type="text" id="cp-gaps" value="${p.gaps.join(', ')}" style="width:160px"></label> <span class="small muted">0.5 = later the same day</span><br>
-        <label class="small">Rest after the last try <input type="number" id="cp-rest" value="${p.rest_days}" min="0" max="365" style="width:70px"> days</label>
-        <label class="small" style="margin-left:10px">then try <input type="number" id="cp-after" value="${p.after_rest}" min="0" max="5" style="width:55px"> more time(s)</label>
-        <div class="row" style="margin-top:8px"><button class="btn sm" id="cp-def">Back to the research plan</button><span class="spacer"></span><button class="btn sm pri" id="cp-save">Save plan</button></div></div></details>
+      <details class="adv"><summary>Change a plan</summary><div style="margin-top:8px">
+        <div class="small muted" style="margin-bottom:6px">Write each try as day + M (morning) or A (afternoon), e.g. <code>1M 1A 3A 5M</code>. Day 1 = the first call.</div>
+        ${['A', 'B', 'C'].map(g => { const p = r.plans[g]; return `<div class="row" style="gap:8px;margin-bottom:6px;align-items:center"><b style="width:18px">${g}</b>
+          <input type="text" id="cp-steps-${g}" value="${p.steps.join(' ')}" style="width:190px" title="Tries">
+          <label class="small">rest <input type="number" id="cp-rest-${g}" value="${p.rest_days}" min="0" max="365" style="width:60px"> days</label>
+          <label class="small">then <input type="text" id="cp-retry-${g}" value="${p.retry.join(' ')}" style="width:80px" placeholder="—"></label>
+          <button class="btn sm" data-cps="${g}">Save ${g}</button></div>`; }).join('')}
+        <div class="row" style="margin-top:8px"><span class="spacer"></span><button class="btn sm" id="cp-def">Back to the research plans</button></div></div></details>
     </div>
   </div>
   <div class="card" style="margin-top:12px"><h3>Printed sheets <span class="small muted" style="font-weight:400">— when a sheet comes back, open it and tick the results</span></h3>
@@ -626,8 +632,8 @@ routes.sheets = async (id) => {
   $('#t-prev').onclick = () => window.open('/api/callsheet?' + qs() + '&as=html', '_blank');
   $('#t-go').onclick = async () => { if (await downloadSheet(qs())) routes.sheets(); };
   const savePlan = async body => { await api('/api/callplan', { body }); toast('Call plan saved — it applies from the next call'); routes.sheets(); };
-  $('#cp-save').onclick = () => savePlan({ gaps: $('#cp-gaps').value.split(/[ ,;]+/).filter(Boolean).map(Number), rest_days: +$('#cp-rest').value, after_rest: +$('#cp-after').value });
-  $('#cp-def').onclick = () => savePlan({ gaps: [0.5, 1, 2, 3, 7], rest_days: 60, after_rest: 1 });
+  $$('[data-cps]').forEach(b => b.onclick = () => { const g = b.dataset.cps; savePlan({ grade: g, steps: $('#cp-steps-' + g).value, rest_days: +$('#cp-rest-' + g).value, retry: $('#cp-retry-' + g).value }); });
+  $('#cp-def').onclick = () => savePlan({ reset: 'all' });
 };
 async function sheetEntry(id) {
   const m = $('#main');
@@ -637,11 +643,12 @@ async function sheetEntry(id) {
   m.innerHTML = `<div class="page-h"><h1>Sheet no. ${sh.id}</h1><span class="sub">${esc(sh.caller || 'No caller name')} · printed ${fmtDate(sh.created_at)} · ${r.rows.length} leads${sh.entered_at ? ` · <span style="color:var(--green)">results entered ${ago(sh.entered_at)}</span>` : ''}</span>
     <div class="right"><a class="btn" href="#/sheets">← All sheets</a></div></div>
     ${sh.entered_at ? '<div class="notice warn">Results for this sheet were already entered. Entering them again logs the calls a second time — only do this for rows you missed.</div>' : ''}
-    <div class="card"><p class="small muted" style="margin-top:0">Go down the paper sheet: tap what was ticked for each row (rows left empty are skipped — not called). For “Call back”, add the date they gave. If they called twice today, set Tries to 2.</p>
-    <table class="tbl entry"><thead><tr><th>#</th><th>Business</th><th>Result</th><th>Tries</th><th>Next call</th><th>Note</th></tr></thead><tbody>
+    <div class="card"><p class="small muted" style="margin-top:0">Go down the paper sheet: tap what was ticked for each row (rows left empty are skipped — not called). Set <b>When</b> to the M / A they ticked, so LeadDesk learns which hours work. For “Call back”, add the date they gave. If they called twice that day, set Tries to 2.</p>
+    <table class="tbl entry"><thead><tr><th>#</th><th>Business</th><th>Result</th><th>When</th><th>Tries</th><th>Next call</th><th>Note</th></tr></thead><tbody>
     ${r.rows.map(x => x.gone ? `<tr><td>${x.n}</td><td colspan="5" class="muted">${esc(x.name)}</td></tr>` : `<tr data-id="${x.id}"><td class="muted">${x.n}</td>
       <td><b>${esc(x.name)}</b><div class="small muted">${esc(x.phone || '')} · ${esc(x.city || '')} · ${x.plan && x.plan.label ? esc(x.plan.label) : esc(x.stage || '')}</div></td>
       <td><div class="res-pick">${SHEET_RESULTS.map(([k, l]) => `<button class="rp" data-r="${k}" title="${l}">${l}</button>`).join('')}</div></td>
+      <td><select class="e-when" style="width:96px" title="When the call was made (ticked M / A on the sheet)"><option value="M" ${x.window === 'M' ? 'selected' : ''}>Morning</option><option value="A" ${x.window !== 'M' ? 'selected' : ''}>Afternoon</option><option value="">Not sure</option></select></td>
       <td><select class="e-tries" style="width:54px"><option>1</option><option>2</option><option>3</option></select></td>
       <td><input type="date" class="e-fu" style="width:140px"></td>
       <td><input type="text" class="e-note" placeholder="e.g. owner back Monday" style="width:100%"></td></tr>`).join('')}</tbody></table>
@@ -660,7 +667,7 @@ async function sheetEntry(id) {
     const results = $$('tr[data-id]').map(tr => {
       const x = R[+tr.dataset.id]; if (!x || !x.result) return null;
       const fu = $('.e-fu', tr).value;
-      return { lead_id: +tr.dataset.id, result: x.result, tries: +$('.e-tries', tr).value, note: $('.e-note', tr).value, followup_at: fu ? fu + ' 11:00:00' : '' };
+      return { lead_id: +tr.dataset.id, result: x.result, when: $('.e-when', tr).value, tries: +$('.e-tries', tr).value, note: $('.e-note', tr).value, followup_at: fu ? fu + ' 16:00:00' : '' };
     }).filter(Boolean);
     if (!results.length) { toast('Tap a result on at least one row', true); return; }
     $('#e-save').disabled = true;
@@ -679,7 +686,7 @@ function callSheetDialog(ids) {
     ['minimal', 'Minimal', 'For quick calling rounds', 'A4 upright · about 25 a page · only business, city, phone, a “called” box and a notes line'],
   ];
   const body = `<p style="margin-top:0">${fromSel ? `The <b>${ids.length}</b> lead${ids.length > 1 ? 's' : ''} you ticked` : `The leads matching your current filters <span class="muted">(${esc(total)})</span>`}, grouped by category, best leads first.
-      Leads that are <b>Won</b>, <b>Lost / not interested</b>, marked do-not-call or have no phone number are left out.</p>
+      Leads that are <b>Won</b>, <b>Lost / not interested</b>, grade <b>D</b>, stopped, marked do-not-call or without a phone number are left out.</p>
     <div class="cs-fmts">${formats.map(([k, l, w, d]) => `<label class="cs-fmt ${C.fmt === k ? 'on' : ''}"><input type="radio" name="cs-fmt" value="${k}" ${C.fmt === k ? 'checked' : ''}>
       <b>${l}</b> <span class="muted small">— ${w}</span><div class="small muted" style="margin-top:4px">${d}</div></label>`).join('')}</div>
     <div class="row" style="margin-top:14px;align-items:center"><b style="width:110px">Language</b>
@@ -760,6 +767,7 @@ function renderLead(l) {
     <div class="grid g2">
       <div class="card"><h3>Contact</h3>
         <div class="contact-line"><span class="k">Person</span>${esc(l.contact_person || '—')}${l.designation ? ` <span class="muted small">(${esc(l.designation)})</span>` : ''}</div>
+        <div class="contact-line"><span class="k">Closed on</span><select id="d-off" style="padding:2px 6px">${opt('', 'Open every day (Sunday off)', l.weekly_off ?? '')}${['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((d, i) => opt(i, d, l.weekly_off ?? '')).join('')}</select> <span class="muted small">no calls planned that day</span></div>
         <div class="contact-line"><span class="k">Phone</span>${l.phone ? `<a href="tel:${esc(l.phone)}">${esc(l.phone_display)}</a> <span class="muted small">${esc(l.phone_type || '')}</span>` : '—'}</div>
         ${l.phone2 ? `<div class="contact-line"><span class="k">Phone 2</span><a href="tel:${esc(l.phone2)}">${esc(l.phone2_display)}</a></div>` : ''}
         <div class="contact-line"><span class="k">Email</span>${l.email ? `${esc(l.email)} <span class="badge">${esc(l.email_status)}</span>` : '—'}</div>
@@ -806,6 +814,7 @@ function renderLead(l) {
   const reload = async () => renderLead((await api(`/api/leads/${l.id}`)).lead);
   $('#d-close').onclick = closeLead;
   $('#d-star').onclick = async () => { await api(`/api/leads/${l.id}`, { method: 'PATCH', body: { starred: l.starred ? 0 : 1 } }); reload(); };
+  $('#d-off').onchange = async e => { renderLead((await api(`/api/leads/${l.id}`, { method: 'PATCH', body: { weekly_off: e.target.value === '' ? null : +e.target.value } })).lead); toast('Saved — no calls will be planned on that day'); };
   $('#d-stage').onchange = async e => { renderLead((await api(`/api/leads/${l.id}`, { method: 'PATCH', body: { stage: e.target.value } })).lead); toast('Stage updated'); };
   $('#d-edit').onclick = () => editLead(l);
   $('#d-del').onclick = async () => { if (await confirmBox(`Delete <b>${esc(l.name)}</b> and its history?`, 'Delete', 'red')) { await api(`/api/leads/${l.id}`, { method: 'DELETE' }); toast('Deleted'); closeLead(); } };

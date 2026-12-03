@@ -25,8 +25,8 @@ STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 app = Flask(__name__, static_folder=STATIC, static_url_path="/static")
 
 OUTCOMES = [
-    ("interested", "Interested", 2), ("sample_requested", "Wants sample", 1), ("price_asked", "Asked price", 2),
-    ("call_back", "Call back later", 1), ("no_answer", "No answer", 1), ("busy", "Busy", 0.1),
+    ("interested", "Interested", 1), ("sample_requested", "Wants sample", 2), ("price_asked", "Asked price", 1),
+    ("call_back", "Call back later", 14), ("no_answer", "No answer", 1), ("busy", "Busy", 0.1),
     ("switched_off", "Switched off", 1), ("already_supplier", "Has supplier", 30),
     ("not_interested", "Not interested", None), ("wrong_number", "Wrong number", None),
 ]
@@ -314,7 +314,7 @@ def get_lead(lid):
 EDITABLE = {"name", "contact_person", "designation", "phone", "phone2", "email", "email2", "website", "whatsapp",
             "address", "city", "state", "pincode", "gstin", "category", "segment", "tags", "deal_value",
             "monthly_volume_kg", "product_interest", "price_quoted", "lost_reason", "notes", "do_not_contact",
-            "starred", "next_followup_at", "email_status", "description", "country", "rating", "reviews"}
+            "starred", "next_followup_at", "email_status", "description", "country", "rating", "reviews", "weekly_off"}
 
 
 @app.patch("/api/leads/<int:lid>")
@@ -443,7 +443,7 @@ def bulk():
 UNANSWERED = ("no_answer", "switched_off", "busy")
 ANSWERED = ("interested", "sample_requested", "price_asked", "call_back", "already_supplier", "not_interested")
 MAX_UNANSWERED = 5
-CALL_SLOTS = (11, 16)  # late morning and late afternoon reach business owners best; avoid 12–2 lunch
+CALL_SLOTS = (10, 16)  # Indian pickup: best 15:00–17:30, backup 10:00–11:00; avoid 11:00–15:00 (see core/callplan.py)
 
 
 def next_working_day(d, days=1):
@@ -467,7 +467,7 @@ def followup_time(outcome, now=None):
     days = OUTCOME_FOLLOWUP.get(outcome)
     if not days:
         return None
-    return next_working_day(now, int(days)).replace(hour=CALL_SLOTS[0], minute=0, second=0)
+    return next_working_day(now, int(days)).replace(hour=CALL_SLOTS[1], minute=0, second=0)   # main window: afternoon
 
 
 def _norm_dt(fu):
@@ -493,14 +493,18 @@ def record_activity(lid, data):
     if not lead:
         return False
     typ, outcome, body = data.get("type", "note"), data.get("outcome") or None, (data.get("body") or "").strip() or None
-    db.log_activity(lid, typ, outcome=outcome, subject=data.get("subject"), body=body)
+    at = data.get("at")   # when the call really happened (results typed in later from a paper sheet)
+    at = datetime.strptime(str(at)[:19], "%Y-%m-%d %H:%M:%S") if at else datetime.now()
+    at_s = at.strftime("%Y-%m-%d %H:%M:%S")
+    db.log_activity(lid, typ, outcome=outcome, subject=data.get("subject"), body=body, when=at_s)
     upd = {"updated_at": db.now()}
     if typ in ("call", "whatsapp", "meeting", "email"):
-        upd["last_contacted_at"] = db.now()
+        upd["last_contacted_at"] = max(at_s, lead.get("last_contacted_at") or "")
     # the call plan: call_attempts = unanswered tries in a row; answered calls start the count again (core/callplan.py)
     plan_fu = plan_title = None
+    send_wa = False
     if typ == "call" and outcome in UNANSWERED:
-        pu, plan_fu, plan_title = callplan.on_unanswered(lead, outcome)
+        pu, plan_fu, plan_title, send_wa = callplan.on_unanswered(lead, outcome, now=at)
         upd.update(pu)
     elif typ in ("call", "meeting") and (outcome in ANSWERED or outcome is None):
         upd.update(callplan.on_answered())
@@ -548,6 +552,11 @@ def record_activity(lid, data):
         else:
             fu = followup_time(outcome)
         fu = fu.strftime("%Y-%m-%d %H:%M:%S") if fu else None
+    if send_wa and (lead.get("whatsapp") or lead.get("phone_type") == "mobile") and not db.q(
+            "SELECT id FROM tasks WHERE lead_id=? AND done=0 AND type='whatsapp'", (lid,), one=True):
+        # research playbook: one plain, named WhatsApp introduction after the 2nd missed call
+        db.insert("tasks", {"lead_id": lid, "title": "WhatsApp intro — 2 calls missed (one plain message: who you are, ask a good time)",
+                            "type": "whatsapp", "due_at": at_s, "created_at": db.now()})
     if upd.get("plan_status") == "stopped":   # no answer after every try: leave this contact (no more reminders)
         db.x("UPDATE tasks SET done=1, done_at=? WHERE lead_id=? AND done=0 AND type='call'", (db.now(), lid))
     if outcome == "sample_requested" and not db.q(
@@ -685,6 +694,7 @@ def callsheet():
     return resp
 
 
+GRADE_OK = "(grade IN ('A','B','C') OR plan_grade IS NOT NULL OR coalesce(tags,'') LIKE '%enquiry%' OR last_contacted_at IS NOT NULL)"
 SHEET_OUTCOMES = {"int": "interested", "sample": "sample_requested", "cb": "call_back", "na": "no_answer",
                   "ni": "not_interested", "wn": "wrong_number"}
 
@@ -695,7 +705,7 @@ def list_sheets():
     for r in rows:
         r["n"] = len(json.loads(r.pop("lead_ids") or "[]"))
     end = datetime.now().strftime("%Y-%m-%d 23:59:59")
-    base = "do_not_contact=0 AND coalesce(plan_status,'')!='stopped' AND stage NOT IN ('Won','Lost') AND coalesce(phone,'')!=''"
+    base = "do_not_contact=0 AND coalesce(plan_status,'')!='stopped' AND stage NOT IN ('Won','Lost') AND coalesce(phone,'')!='' AND (grade IN ('A','B','C') OR plan_grade IS NOT NULL OR coalesce(tags,'') LIKE '%enquiry%' OR last_contacted_at IS NOT NULL)"
     counts = {
         "due": db.q(f"SELECT count(*) n FROM leads WHERE {base} AND next_followup_at IS NOT NULL AND next_followup_at<=?", (end,), one=True)["n"],
         "late": db.q(f"SELECT count(*) n FROM leads WHERE {base} AND next_followup_at IS NOT NULL AND next_followup_at<?",
@@ -704,8 +714,16 @@ def list_sheets():
         "trying": db.q(f"SELECT count(*) n FROM leads WHERE {base} AND coalesce(call_attempts,0)>0", one=True)["n"],
         "resting": db.q("SELECT count(*) n FROM leads WHERE plan_status='resting'", one=True)["n"],
         "stopped": db.q("SELECT count(*) n FROM leads WHERE plan_status='stopped'", one=True)["n"],
+        "skipped_d": db.q(f"SELECT count(*) n FROM leads WHERE do_not_contact=0 AND stage NOT IN ('Won','Lost') AND NOT {GRADE_OK}", one=True)["n"],
+        "fresh_by_grade": {g: db.q(f"SELECT count(*) n FROM leads WHERE {base} AND last_contacted_at IS NULL AND next_followup_at IS NULL AND grade=?",
+                                   (g,), one=True)["n"] for g in "ABC"},
     }
-    return ok(rows=rows, counts=counts, plan=callplan.plan(), schedule=callplan.schedule_text())
+    return ok(rows=rows, counts=counts, plans=callplan.plans(), described={g: callplan.describe(g) for g in "ABC"})
+
+
+def _cs_window(r):
+    from core import callsheet as cs
+    return cs._window(r)
 
 
 @app.get("/api/sheets/<int:sid>")
@@ -721,7 +739,8 @@ def get_sheet(sid):
         if r:
             v = lead_view(r)
             rows.append({"n": i, "id": lid, "name": v["name"], "phone": v["phone_display"], "city": v.get("city"),
-                         "segment": v["segment_label"], "grade": v.get("grade"), "stage": v.get("stage"), "plan": v["plan"]})
+                         "segment": v["segment_label"], "grade": v.get("grade"), "stage": v.get("stage"), "plan": v["plan"],
+                         "window": _cs_window(r)})
         else:
             rows.append({"n": i, "id": lid, "name": "(deleted lead)", "gone": True})
     sh.pop("lead_ids")
@@ -742,14 +761,19 @@ def sheet_results(sid):
             continue
         outcome, note = SHEET_OUTCOMES[code], (res.get("note") or "").strip() or None
         tries = max(1, min(3, int(res.get("tries") or 1)))
+        at = None
+        if res.get("when") in ("M", "A"):
+            day = (sh.get("created_at") or db.now())[:10]
+            t = datetime.strptime(f"{day} {'10:30' if res['when'] == 'M' else '16:30'}:00", "%Y-%m-%d %H:%M:%S")
+            at = min(t, datetime.now()).strftime("%Y-%m-%d %H:%M:%S")
         if outcome in UNANSWERED:
             for k in range(tries):
                 record_activity(lid, {"type": "call", "outcome": outcome, "body": note if k == tries - 1 else None,
-                                      "subject": f"From call sheet {sid}"})
+                                      "subject": f"From call sheet {sid}", "at": at})
         else:
             for _ in range(tries - 1):  # earlier tries today that nobody answered
-                record_activity(lid, {"type": "call", "outcome": "no_answer", "subject": f"From call sheet {sid}"})
-            d = {"type": "call", "outcome": outcome, "body": note, "subject": f"From call sheet {sid}"}
+                record_activity(lid, {"type": "call", "outcome": "no_answer", "subject": f"From call sheet {sid}", "at": at})
+            d = {"type": "call", "outcome": outcome, "body": note, "subject": f"From call sheet {sid}", "at": at}
             if res.get("followup_at"):
                 d["followup_at"] = res["followup_at"]
             record_activity(lid, d)
@@ -760,17 +784,21 @@ def sheet_results(sid):
 
 @app.get("/api/callplan")
 def get_callplan():
-    return ok(plan=callplan.plan(), schedule=callplan.schedule_text())
+    return ok(plans=callplan.plans(), described={g: callplan.describe(g) for g in "ABC"})
 
 
 @app.post("/api/callplan")
 def set_callplan():
+    """Change one grade's plan: {grade, steps: "1M 1A 3A", rest_days, retry: "1A 3M"} — or {reset: "A" / "all"}."""
     d = request.get_json(force=True) or {}
     try:
-        p = callplan.save(d.get("gaps"), d.get("rest_days"), d.get("after_rest"))
-    except (TypeError, ValueError):
-        return err("Please use numbers, e.g. 0.5, 1, 2, 3, 7")
-    return ok(plan=p, schedule=callplan.schedule_text())
+        if d.get("reset"):
+            callplan.reset(None if d["reset"] == "all" else d["reset"])
+        else:
+            callplan.save(d.get("grade"), d.get("steps"), d.get("rest_days"), d.get("retry"))
+    except (TypeError, ValueError) as e:
+        return err(str(e) or "Please write tries like 1M 1A 3A")
+    return ok(plans=callplan.plans(), described={g: callplan.describe(g) for g in "ABC"})
 
 
 @app.get("/api/export")
@@ -1030,6 +1058,7 @@ def call_queue():
     max_attempts = 1  # kept for older phone apps; the call plan now decides when to stop
     rows = db.q(f"""SELECT id, name, score, grade, stage, next_followup_at, call_attempts FROM leads
         WHERE {where} AND phone IS NOT NULL AND phone!='' AND stage NOT IN ('Won','Lost') AND coalesce(plan_status,'')!='stopped' AND ?>0
+          AND (grade IN ('A','B','C') OR plan_grade IS NOT NULL OR coalesce(tags,'') LIKE '%enquiry%' OR last_contacted_at IS NOT NULL)
         ORDER BY CASE WHEN next_followup_at IS NOT NULL AND next_followup_at<=? THEN 0
                       WHEN last_contacted_at IS NULL THEN 1 ELSE 2 END,
                  CASE WHEN next_followup_at IS NOT NULL AND next_followup_at<=? THEN next_followup_at END,

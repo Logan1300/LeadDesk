@@ -218,3 +218,7 @@ details.adv[open]>summary{margin-bottom:4px}
 .rp { border: 1px solid var(--line); background: #fff; border-radius: 7px; padding: 3px 7px; font-size: 12px; cursor: pointer; }
 .rp.on { background: var(--brand); color: #fff; border-color: var(--brand); }
 table.entry td { vertical-align: top; }
+.plan-row { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 8px; }
+.gb { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; font-weight: 800; color: #fff; flex: none; margin-top: 2px; }
+.gb.gA { background: #1f7a3a; } .gb.gB { background: #2f6db5; } .gb.gC { background: #b7791f; } .gb.gD { background: #9a9a9a; }
+.plan-steps .wa-after { border-color: #25d366; }

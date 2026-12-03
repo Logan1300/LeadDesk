@@ -28,6 +28,28 @@ SEG_HI = {
     "restaurant": "रेस्टोरेंट व क्लाउड किचन", "sweets": "मिठाई की दुकान व हलवाई", "other": "अन्य",
 }
 
+# a short, specific reason for calling (research: a clear reason lifts success 2.1x — Gong)
+REASON = {
+    "hing_trade": ("Steady raw heeng at the right price, direct from the importer", "इम्पोर्टर से सीधे, सही रेट पर लगातार कच्ची हींग"),
+    "spice_manufacturer": ("Same hing strength in every batch of your masala", "आपके मसाले के हर बैच में एक जैसी तेज़ हींग"),
+    "namkeen_snacks": ("Strong frying-grade hing — the aroma customers notice", "तलने के लिए तेज़ हींग — वही खुशबू जो ग्राहक पहचानते हैं"),
+    "spice_wholesaler": ("Good-margin hing direct from the importer, no middleman", "इम्पोर्टर से सीधे, अच्छे मार्जिन वाली हींग"),
+    "pickle_papad": ("Consistent strong hing for achar and papad batches", "अचार और पापड़ के लिए एक जैसी तेज़ हींग"),
+    "food_processing": ("Standardised hing matched to your recipe", "आपकी रेसिपी के हिसाब से एक जैसी हींग"),
+    "food_importer": ("Export-ready hing packs, steady volumes", "एक्सपोर्ट पैकिंग में हींग, लगातार सप्लाई"),
+    "exporter_importer": ("Export-ready hing packs, steady volumes", "एक्सपोर्ट पैकिंग में हींग, लगातार सप्लाई"),
+    "hotel_chain": ("Stronger hing: chefs use less for the same flavour", "तेज़ हींग: शेफ़ कम डालें, स्वाद वही"),
+    "caterer": ("Strong hing for bulk and Jain / no-onion menus", "बड़े ऑर्डर और जैन मेन्यू के लिए तेज़ हींग"),
+    "institutional": ("Less hing per meal, same taste every shift", "हर खाने में कम हींग, हर शिफ्ट में वही स्वाद"),
+    "ayurveda_pharma": ("Pure hing with lot-wise quality details", "लॉट-वार क्वालिटी के साथ शुद्ध हींग"),
+    "ethnic_grocery": ("Fast-moving hing packs at importer prices", "इम्पोर्टर रेट पर जल्दी बिकने वाले हींग पैक"),
+    "retail_chain": ("Private-label hing packs from our own import", "हमारे इम्पोर्ट से प्राइवेट-लेबल हींग पैक"),
+    "temple_kitchen": ("Pure, strong hing for bhog and langar", "भोग और लंगर के लिए शुद्ध, तेज़ हींग"),
+    "restaurant": ("Stronger hing for dal, sambar, kadhi — a smaller pinch", "दाल, सांभर, कढ़ी के लिए तेज़ हींग — कम मात्रा"),
+    "sweets": ("Fresh strong hing for your namkeen counter", "आपके नमकीन काउंटर के लिए ताज़ी तेज़ हींग"),
+    "other": ("Hing direct from the importer", "इम्पोर्टर से सीधे हींग"),
+}
+
 # label key -> (English, Hindi)
 WORDS = {
     "title": ("Call sheet", "कॉल शीट"),
@@ -68,6 +90,14 @@ WORDS = {
     "best": ("Best leads first in each category.", "हर कैटेगरी में सबसे अच्छी लीड पहले।"),
     "grade": ("Grade", "ग्रेड"),
     "today_title": ("Today's calls", "आज की कॉल"),
+    "win_m": ("call 10–11 am", "सुबह 10–11 कॉल"),
+    "win_a": ("call 3–5:30 pm", "दोपहर 3–5:30 कॉल"),
+    "first": ("first call", "पहली कॉल"),
+    "why": ("Why call", "कॉल क्यों"),
+    "when_called": ("Called", "कब"),
+    "codes": ("Result codes: I interested · S sample / rates · CB call back · NA no answer / busy · NI not interested · WN wrong number",
+              "नतीजा कोड: I इच्छुक · S सैंपल / रेट · CB दोबारा कॉल · NA जवाब नहीं / व्यस्त · NI रुचि नहीं · WN गलत नंबर"),
+    "ma_note": ("Tick M (morning) or A (afternoon) for when you called.", "कब कॉल किया: M (सुबह) या A (दोपहर) टिक करें।"),
     "sheet": ("Sheet no.", "शीट नं."),
     "try_of": ("Try {n} of {m}", "कोशिश {n} / {m}"),
     "new_lead": ("New — first call", "नई — पहली कॉल"),
@@ -97,6 +127,14 @@ class _T:
         if stacked:
             return f'{esc(en)}<span class="hi sub">{esc(hi)}</span>'
         return f'{esc(en)} · <span class="hi">{esc(hi)}</span>'
+
+    def reason(self, seg):
+        en, hi = REASON.get(seg or "other", REASON["other"])
+        if self.lang == "en":
+            return esc(en)
+        if self.lang == "hi":
+            return f'<span class="hi">{esc(hi)}</span>'
+        return f'{esc(en)} <span class="hi">· {esc(hi)}</span>'
 
     def res(self, key):
         return self(key, stacked=True) if self.lang == "both" else self(key)
@@ -175,7 +213,7 @@ def _locality(r):
 def select_leads(where, vals, order):
     """The leads to print: the Leads page's filters/ticks, minus ones nobody should call."""
     rows = db.q(f"""SELECT * FROM leads WHERE {where} AND do_not_contact=0 AND coalesce(plan_status,'')!='stopped'
-                    AND stage NOT IN ({",".join("?" * len(SKIP_STAGES))}) {order}""", vals + list(SKIP_STAGES))
+                    AND (grade IN ('A','B','C') OR plan_grade IS NOT NULL OR coalesce(tags,'') LIKE '%enquiry%' OR last_contacted_at IS NOT NULL) AND stage NOT IN ({",".join("?" * len(SKIP_STAGES))}) {order}""", vals + list(SKIP_STAGES))
     return _with_last(rows)
 
 
@@ -200,17 +238,22 @@ def select_today(where, vals, callers=1, per_caller=30):
     """Today's calls: every follow-up that is due (or late) first, then fresh leads to start, best first —
     up to `per_caller` leads for each caller. Fresh leads come from the Leads page filters (all leads if none)."""
     end = datetime.now().strftime("%Y-%m-%d 23:59:59")
-    base = f"do_not_contact=0 AND coalesce(plan_status,'')!='stopped' AND stage NOT IN ({','.join('?' * len(SKIP_STAGES))})"
+    base = f"do_not_contact=0 AND coalesce(plan_status,'')!='stopped' AND (grade IN ('A','B','C') OR plan_grade IS NOT NULL OR coalesce(tags,'') LIKE '%enquiry%' OR last_contacted_at IS NOT NULL) AND stage NOT IN ({','.join('?' * len(SKIP_STAGES))})"
     due = db.q(f"""SELECT * FROM leads WHERE {base} AND next_followup_at IS NOT NULL AND next_followup_at<=?
                    ORDER BY next_followup_at, score DESC""", list(SKIP_STAGES) + [end])
     room = max(0, max(1, callers) * max(1, per_caller) - len(due))
     fresh = db.q(f"""SELECT * FROM leads WHERE {where} AND {base} AND last_contacted_at IS NULL AND next_followup_at IS NULL
-                     ORDER BY score DESC, id LIMIT ?""", vals + list(SKIP_STAGES) + [room * 2 + 20]) if room else []
+                     ORDER BY CASE grade WHEN 'A' THEN 0 WHEN 'B' THEN 1 ELSE 2 END, score DESC, id LIMIT ?""", vals + list(SKIP_STAGES) + [room * 2 + 20]) if room else []
     for r in due:
         r["_due"] = True
     rows, left = _with_last(due)
     fresh_ok, left2 = _with_last(fresh)
     return rows + fresh_ok[:room], left + left2
+
+
+def _rank(r):
+    g = callplan.plan_grade(r) or r.get("grade") or "C"
+    return (0 if r.get("_due") else 1, {"A": 0, "B": 1, "C": 2}.get(g, 3), -(r.get("score") or 0), r.get("name") or "")
 
 
 def ordered_for_caller(rows):
@@ -226,7 +269,7 @@ def split_between(rows, callers):
     for r in rows:
         by_seg.setdefault(r.get("segment") or "other", []).append(r)
     for seg_rows in sorted(by_seg.values(), key=len, reverse=True):
-        seg_rows.sort(key=lambda r: (0 if r.get("_due") else 1, -(r.get("score") or 0), r.get("name") or ""))
+        seg_rows.sort(key=_rank)
         # each category starts with whoever has the fewest leads so far, so totals stay even
         order = sorted(callers, key=lambda c: (len(out[c]), callers.index(c)))
         for i, r in enumerate(seg_rows):
@@ -240,7 +283,7 @@ def _grouped(rows):
     for r in rows:
         groups.setdefault(r.get("segment") or "other", []).append(r)
     for g in groups.values():   # due follow-ups first, then best score
-        g.sort(key=lambda r: (0 if r.get("_due") else 1, -(r.get("score") or 0), r.get("name") or ""))
+        g.sort(key=_rank)
     return sorted(groups.items(), key=lambda kv: order.index(kv[0]) if kv[0] in order else 999)
 
 
@@ -285,6 +328,10 @@ tbody tr:nth-child(even) td { background: #f4f4f2; }
 .tries .bx { width: 9pt; height: 9pt; margin-right: 1.5pt; }
 .bx.done { background: #222; }
 .pl { font-size: 7pt; color: #444; margin-top: 2pt; line-height: 1.15; }
+.ma { font-size: 7pt; color: #333; margin-top: 2pt; white-space: nowrap; }
+.ma .bx { width: 8pt; height: 8pt; margin: 0 3pt 0 1pt; }
+.why { font-size: 7.6pt; color: #333; font-style: italic; margin-top: 2pt; }
+.codebox { border: 1pt solid #111; border-radius: 2pt; height: 14pt; width: 26pt; background: #fff; }
 .sheetno { display: inline-block; border: 1.4pt solid #111; border-radius: 4pt; padding: 1pt 6pt; font-weight: 800; font-size: 12pt; margin-left: 8pt; vertical-align: 3pt; }
 .res { display: grid; grid-template-columns: 1fr 1fr; gap: 2pt 6pt; font-size: 7.6pt; line-height: 1.15; }
 .res span { white-space: nowrap; display: flex; align-items: flex-start; }
@@ -323,31 +370,54 @@ def _cover(t, caller, rows, company, fmt, sheet_no=None, today=False):
         <span>{t('date')}: <span class="blank" style="min-width:80pt">{esc(_date(datetime.now().strftime('%Y-%m-%d'), t.lang))}</span></span>
         <span><b>{n}</b> {t('leads' if n != 1 else 'lead')}</span></div>
       <div class="cats">{cat_line}</div></div>
-      <div class="howto"><div>{t('howto')}</div><div>{t('plan_note')}</div><div class="muted">{t('best')} {t('return')}</div></div></div>"""
+      <div class="howto"><div>{t('codes') if fmt == 'minimal' else t('howto')}</div><div>{t('ma_note')} {t('plan_note') if fmt != 'minimal' else ''}</div><div class="muted">{t('best')} {t('return')}</div></div></div>"""
 
 
 def _results(t):
     return f'<div class="res {"stk" if t.lang == "both" else ""}">' + "".join(f'<span><i class="bx"></i><em>{t.res(k)}</em></span>' for k in RESULTS) + "</div>"
 
 
-def _tries(r=None):
-    """One box per try in the call plan; tries already made are filled in, so the caller ticks the next one."""
-    p = callplan.plan()
-    done = min(p["tries"], (r or {}).get("call_attempts") or 0) if (r or {}).get("plan_status") != "resting" else p["tries"]
-    return '<div class="tries">' + "".join(f'<i class="bx{" done" if i < done else ""}"></i>' for i in range(p["tries"])) + "</div>"
+def _plan_of(r):
+    g = callplan.plan_grade(r) or "C"
+    p = callplan.plans()[g]
+    resting = r.get("plan_status") == "resting"
+    return g, p, (len(p["retry"]) if resting else p["tries"])
+
+
+def _tries(r=None, ma=True):
+    """One box per try in this lead's plan (A 6, B 4, C 2); tries already made are filled in. M / A = when called."""
+    r = r or {}
+    g, p, total = _plan_of(r)
+    talking = r.get("last_contacted_at") and not (r.get("call_attempts") or 0) and r.get("plan_status") != "resting"
+    done = 0 if talking else min(total, r.get("call_attempts") or 0)
+    boxes = 1 if talking else total
+    html = '<div class="tries">' + "".join(f'<i class="bx{" done" if i < done else ""}"></i>' for i in range(boxes)) + "</div>"
+    if ma:
+        html += '<div class="ma">M <i class="bx"></i> A <i class="bx"></i></div>'
+    return html
+
+
+def _window(r):
+    """Which window this lead should be called in today: its due time, or the first step of its grade's plan."""
+    due = r.get("next_followup_at")
+    if due:
+        try:
+            return "M" if int(str(due)[11:13]) < 13 else "A"
+        except ValueError:
+            pass
+    return callplan.first_window(r)
 
 
 def _where_in_plan(t, r):
-    """A short line: 'New — first call', 'Try 3 of 6', 'Follow-up due'."""
-    p = callplan.plan()
-    if r.get("plan_status") == "resting":
-        return t("try_of", n=1, m=max(1, p["after_rest"]))
+    """A short line: 'A · first call · call 10–11 am', 'B · try 3 of 4 · call 3–5:30 pm', 'Follow-up due'."""
+    g, p, total = _plan_of(r)
     n = r.get("call_attempts") or 0
+    win = t("win_m" if _window(r) == "M" else "win_a")
     if not r.get("last_contacted_at"):
-        return t("new_lead")
-    if n:
-        return t("try_of", n=min(n + 1, p["tries"]), m=p["tries"])
-    return t("due_fu") if r.get("_due") else ""
+        return f"<b>{g}</b> · {t('first')} · {win}"
+    if n or r.get("plan_status") == "resting":
+        return f"<b>{g}</b> · {t('try_of', n=min(n + 1, total), m=total)} · {win}"
+    return f"{t('due_fu')} · {win}" if r.get("_due") else win
 
 
 def _standard(t, groups, multi_state):
@@ -365,7 +435,7 @@ def _standard(t, groups, multi_state):
             loc = _locality(r)
             who = " · ".join(x for x in [r.get("contact_person"), r.get("designation")] if x)
             out.append(f"""<tr><td class="num">{i}</td>
-              <td><div class="nm">{esc(r.get('name'))}</div>{f'<div class="cp">{esc(who)}</div>' if who else ''}</td>
+              <td><div class="nm">{esc(r.get('name'))}</div>{f'<div class="cp">{esc(who)}</div>' if who else ''}<div class="why">{t.reason(r.get('segment'))}</div></td>
               <td>{esc(_short_city(r, multi_state))}{f'<div class="cp">{esc(loc)}</div>' if loc else ''}</td>
               <td><div class="ph">{esc(_main_phone(r))}</div>{f'<div class="ph2">{esc(_phone(alt))}</div>' if alt and r.get('phone') else ''}</td>
               <td>{_tries(r)}<div class="pl">{_where_in_plan(t, r)}</div></td><td>{_results(t)}</td><td><div class="datebox">__ / __</div></td><td><div class="line"></div><div class="line"></div></td></tr>""")
@@ -375,16 +445,17 @@ def _standard(t, groups, multi_state):
 
 def _minimal(t, groups, multi_state):
     out, i = [], 0
-    head = f"""<colgroup><col style="width:5%"><col style="width:37%"><col style="width:19%"><col style="width:17%"><col style="width:8%"><col></colgroup>
+    head = f"""<colgroup><col style="width:5%"><col style="width:33%"><col style="width:17%"><col style="width:16%"><col style="width:12%"><col style="width:7%"><col></colgroup>
       <thead><tr><th class="num">#</th><th>{t('business', True)}</th><th>{t('area', True)}</th>
-      <th>{t('phone', True)}</th><th style="text-align:center">{t('called', True)}</th><th>{t('notes', True)}</th></tr></thead>"""
+      <th>{t('phone', True)}</th><th>{t('when_called', True)}</th><th>{t('result', True)}</th><th>{t('notes', True)}</th></tr></thead>"""
     for seg, rows in groups:
         out.append(f'<div class="cat">{t.seg(seg)}<span class="n">{len(rows)}</span></div><table class="min">{head}<tbody>')
         for r in rows:
             i += 1
             out.append(f"""<tr><td class="num">{i}</td><td><div class="nm">{esc(r.get('name'))}</div></td>
               <td>{esc(_short_city(r, multi_state))}</td><td><div class="ph">{esc(_main_phone(r))}</div></td>
-              <td style="text-align:center"><i class="bx" style="width:11pt;height:11pt"></i><div class="pl">{_where_in_plan(t, r)}</div></td><td><div class="line" style="height:11pt"></div></td></tr>""")
+              <td><div class="ma" style="margin-top:0">M <i class="bx"></i> A <i class="bx"></i></div><div class="pl">{_where_in_plan(t, r)}</div></td>
+              <td><div class="codebox"></div></td><td><div class="line" style="height:11pt"></div></td></tr>""")
         out.append("</tbody></table>")
     return "".join(out)
 
@@ -406,6 +477,7 @@ def _detailed(t, groups, multi_state):
             wa = r.get("whatsapp")
             kv = []
             who = " · ".join(x for x in [r.get("contact_person"), r.get("designation")] if x)
+            kv.append((L("why"), f"<b>{t.reason(r.get('segment'))}</b>"))
             if who:
                 kv.append((L("contact"), esc(who)))
             kv.append((L("phone"), f'<span class="ph">{esc(phones[0]) if phones else ""}</span>'
@@ -435,7 +507,8 @@ def _detailed(t, groups, multi_state):
             out.append(f"""<div class="card"><div class="info">
                 <div class="head"><span class="muted">{i}.</span><span class="nm">{esc(r.get('name'))}</span>{f'<span class="badge">{t("grade")} {esc(grade)}</span>' if grade else ''}</div>
                 <div class="kv">{''.join(f'<b>{k}</b><span>{v}</span>' for k, v in kv)}</div></div>
-              <div class="call"><div class="pair"><span class="lbl">{L('tries')}</span>{_tries(r)}<span class="pl">{_where_in_plan(t, r)}</span><span class="lbl" style="margin-left:auto;min-width:0">{L('next')}</span><span>__ / __</span></div>
+              <div class="call"><div class="pair"><span class="lbl">{L('tries')}</span>{_tries(r, ma=False)}<span class="pl">{_where_in_plan(t, r)}</span><span class="lbl" style="margin-left:auto;min-width:0">{L('next')}</span><span>__ / __</span></div>
+                <div class="pair"><span class="lbl">{L('when_called')}</span><span class="ma" style="margin:0">M <i class="bx"></i> A <i class="bx"></i></span></div>
                 <div><div class="lbl" style="margin-bottom:2pt">{L('result')}</div>{_results(t)}</div>
                 <div class="pair"><span class="lbl">{L('need')}</span><span>________ {t('kg')}</span></div>
                 <div class="lines"><span class="lbl">{L('notes')}</span><div class="line"></div><div class="line"></div></div></div></div>""")
