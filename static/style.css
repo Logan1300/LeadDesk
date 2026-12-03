@@ -198,3 +198,8 @@ details.adv[open]>summary{margin-bottom:4px}
 #l-tbl tbody tr{cursor:pointer}
 .filters .more{display:contents}
 .filters.collapsed .more{display:none}
+/* call sheet dialog */
+.cs-fmts { display: grid; gap: 8px; }
+.cs-fmt { display: block; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px 10px 36px; position: relative; cursor: pointer; }
+.cs-fmt input { position: absolute; left: 12px; top: 12px; }
+.cs-fmt.on { border-color: var(--brand); box-shadow: 0 0 0 2px var(--brand-soft, rgba(194,65,12,.15)); }

@@ -633,6 +633,37 @@ EXPORT_COLS = ["id", "name", "contact_person", "designation", "phone", "phone2",
                "price_quoted", "last_contacted_at", "next_followup_at", "sources", "source_url", "notes", "created_at"]
 
 
+@app.get("/api/callsheet")
+def callsheet():
+    """Printable call sheets (PDF) for the sales team — the Leads page's filters or ticked leads, grouped by category."""
+    from core import callsheet as cs
+    where, vals = lead_filter(request.args)
+    rows, left_out = cs.select_leads(where, vals, order_by(request.args))
+    fmt = request.args.get("fmt") if request.args.get("fmt") in cs.FORMATS else "standard"
+    lang = request.args.get("lang") if request.args.get("lang") in cs.LANGS else "en"
+    callers = [c.strip()[:40] for c in (request.args.get("callers") or "").split(",") if c.strip()][:20]
+    company = (db.get_setting("profile", {}) or {}).get("company") or "LeadDesk"
+    if not rows:
+        return err("No leads to print — the filter is empty, or every lead has no phone / is Won, Lost or do-not-call")
+    doc = cs.build_html(rows, fmt, lang, callers, company)
+    stamp = datetime.now().strftime("%Y-%m-%d")
+    name = f"call-sheet_{fmt}_{lang}_{stamp}"
+    if request.args.get("as") == "html":
+        return Response(doc, mimetype="text/html")
+    try:
+        pdf = cs.render_pdf(doc, fmt, lang)
+    except Exception as e:  # no browser could make the PDF: give the printable page instead (Ctrl+P → Save as PDF)
+        print("call sheet PDF failed:", e)
+        hint = ('<div style="position:fixed;top:0;left:0;right:0;background:#fff3cd;padding:8px;font:14px sans-serif;z-index:9" class="noprint">'
+                'Could not make the PDF automatically. Press <b>Ctrl+P</b> and choose <b>Save as PDF</b>.</div>'
+                '<style>@media print{.noprint{display:none}}</style>')
+        return Response(doc.replace("<body>", "<body>" + hint, 1), mimetype="text/html")
+    resp = Response(pdf, mimetype="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{name}.pdf"',
+                             "X-Left-Out": str(left_out), "X-Leads": str(len(rows))})
+    return resp
+
+
 @app.get("/api/export")
 def export():
     where, vals = lead_filter(request.args)

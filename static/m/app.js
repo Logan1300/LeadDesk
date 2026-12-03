@@ -519,7 +519,7 @@ routes.find = async () => {
   const m = $('#main');
   m.innerHTML = `
     <div id="f-saved"></div>
-    <div class="step"><span class="n">1</span><h2 class="grow">What to look for</h2><button class="btn sm ghost" id="kw-top">Top 10</button></div>
+    <div class="step"><span class="n">1</span><h2 class="grow">What to look for</h2><button class="btn sm ghost" id="kw-all">All</button><button class="btn sm ghost" id="kw-top">Top 10</button></div>
     <div class="pickline"><span id="kwn" class="grow ell"></span><button class="linkbtn" id="kw-clear">Clear</button></div>
     <input type="search" id="kw-q" placeholder="Filter, or type a new keyword" value="${esc(F.kwFilter)}" enterkeyhint="search">
     <div class="card" style="margin-top:10px;padding:4px 14px" id="kw-groups"></div>
@@ -723,6 +723,7 @@ routes.find = async () => {
     F.keywords.push(...add); buzz(); drawKw(); est(); toast(`${add.length} keywords added`);
   };
   $('#kw-clear').onclick = () => { F.keywords = []; drawKw(); est(); };
+  $('#kw-all').onclick = () => { const add = o.keywords.filter(k => kwOk(k) && !F.keywords.includes(k.keyword)).map(k => k.keyword); F.keywords.push(...add); buzz(); drawKw(); est(); toast(`${F.keywords.length} keywords picked`); };
   $('#c-clear').onclick = () => { F.places = []; drawList(); est(); };
   $('#c-view').onclick = pickedSheet;
   $('#f-dry').onchange = e => {

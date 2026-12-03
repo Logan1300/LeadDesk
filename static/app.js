@@ -202,7 +202,7 @@ routes.find = async () => {
       <div class="card" style="margin-top:12px"><h3>3 · What to search <small id="kwcount"></small></h3>
         <div class="row" style="margin-bottom:10px"><span class="small muted">Show:</span>
           <select id="f-prio">${opt('1', 'Top keywords only', F.prio)}${opt('2', 'Top + good', F.prio)}${opt('3', 'All keywords', F.prio)}</select>
-          <span class="spacer"></span><button class="btn sm" id="kw-none">Clear</button><button class="btn sm" id="kw-top">Pick top 10 not yet searched</button><a class="btn sm ghost" href="#/keywords">Manage →</a></div>
+          <span class="spacer"></span><button class="btn sm" id="kw-all">Select all shown</button><button class="btn sm" id="kw-none">Clear</button><button class="btn sm" id="kw-top">Pick top 10 not yet searched</button><a class="btn sm ghost" href="#/keywords">Manage →</a></div>
         <div id="f-kw"></div>
         <div class="row" style="margin-top:8px"><input type="text" id="f-kwadd" placeholder="Missing a keyword? Type it, e.g. 'hing bulk buyer'" style="flex:1"><select id="f-kwseg" style="max-width:220px">${segOptions('other')}</select><button class="btn sm" id="f-kwaddb">+ Add &amp; select</button></div>
       </div>
@@ -356,6 +356,7 @@ routes.find = async () => {
   $('#f-country').onchange = e => { F.country = e.target.value; renderCity(); est(); };
   $('#f-prio').onchange = e => { F.prio = e.target.value; renderKw(); };
   $('#kw-none').onclick = () => { F.keywords.clear(); renderKw(); est(); };
+  $('#kw-all').onclick = () => { const n0 = F.keywords.size; S.allKeywords.filter(kwOk).forEach(k => F.keywords.add(k.keyword)); renderKw(); est(); toast(`${F.keywords.size - n0} keywords added — ${F.keywords.size} selected`); };
   $('#kw-top').onclick = () => { S.allKeywords.filter(k => kwOk(k) && k.priority === 1 && !k.last_run_at).slice(0, 10).forEach(k => F.keywords.add(k.keyword)); renderKw(); est(); };
   $('#f-kwaddb').onclick = async () => {
     const v = $('#f-kwadd').value.trim().toLowerCase(); if (!v) return;
@@ -433,7 +434,7 @@ routes.leads = async (preset) => {
   if (preset) { const p = new URLSearchParams(preset); S.lq = { sort: 'score', dir: 'desc', page: 1, per_page: 50, dnc: '0' }; p.forEach((v, k) => S.lq[k] = v); }
   const m = $('#main');
   m.innerHTML = `<div class="page-h"><h1>Leads</h1><span class="sub" id="l-total"></span>
-    <div class="right"><button class="btn" id="l-dup">Find duplicates</button><button class="btn" id="l-exp">⇩ Export</button><button class="btn pri" id="l-add">+ Add lead</button></div></div>
+    <div class="right"><button class="btn" id="l-dup">Find duplicates</button><button class="btn" id="l-exp">⇩ Export</button><button class="btn" id="l-cs" title="Printable PDF lists for your sales team, by category">🖨 Call sheets</button><button class="btn pri" id="l-add">+ Add lead</button></div></div>
   <div class="filters ${S.moreFilters || hiddenFilterCount() ? '' : 'collapsed'}" id="l-filters">
     <input type="search" id="q-search" placeholder="Search name, phone, email, city, tag…" style="width:260px" value="${esc(S.lq.search || '')}">
     <select id="q-stage"><option value="">All stages</option>${stageOptions(S.lq.stage)}</select>
@@ -465,6 +466,7 @@ routes.leads = async (preset) => {
   $('#q-reset').onclick = () => { S.lq = { sort: 'score', dir: 'desc', page: 1, per_page: 50, dnc: '0' }; S.sel.clear(); routes.leads(); };
   $('#l-add').onclick = () => editLead(null);
   $('#l-exp').onclick = () => exportLeads();
+  $('#l-cs').onclick = () => callSheetDialog(S.sel.size ? [...S.sel] : null);
   $('#l-dup').onclick = () => duplicates();
   loadLeads();
 };
@@ -510,7 +512,7 @@ function renderBulk(total) {
     <select id="b-stage" class="btn sm"><option value="">Move to stage…</option>${stageOptions('')}</select>
     <button class="btn sm" data-b="call">☏ Call these</button><button class="btn sm" data-b="enroll">✉ Add to email sequence</button>
     <button class="btn sm" data-b="tag">🏷 Tag</button><select id="b-seg" class="btn sm"><option value="">Set segment…</option>${segOptions('')}</select>
-    <button class="btn sm" data-b="enrich">⟳ Enrich</button><button class="btn sm" data-b="xcheck" title="Look these up on IndiaMART (and JustDial) for GST, TrustSEAL, ratings">✓ Cross-check</button><button class="btn sm" data-b="export">⇩ Export</button>
+    <button class="btn sm" data-b="enrich">⟳ Enrich</button><button class="btn sm" data-b="xcheck" title="Look these up on IndiaMART (and JustDial) for GST, TrustSEAL, ratings">✓ Cross-check</button><button class="btn sm" data-b="export">⇩ Export</button><button class="btn sm" data-b="callsheet">🖨 Call sheet</button>
     ${n >= 2 ? '<button class="btn sm" data-b="merge">⧉ Merge</button>' : ''}<button class="btn sm" data-b="dnc">⊘ Do not contact</button><button class="btn sm" data-b="delete">🗑 Delete</button>
     <span class="spacer"></span><a style="color:#ffd7b8;cursor:pointer" data-b="all">Select all ${fmtN(total)} matching</a><a style="color:#ccc;cursor:pointer" data-b="none">Clear</a></div>`;
   const ids = () => [...S.sel];
@@ -523,6 +525,7 @@ function renderBulk(total) {
     else if (a === 'all') { const r = await api('/api/leads?' + lqString({ ids_only: 1 })); r.ids.forEach(i => S.sel.add(i)); loadLeads(); }
     else if (a === 'call') { S.callIds = ids(); location.hash = '#/call/selected'; }
     else if (a === 'export') { location.href = '/api/export?ids=' + ids().join(',') + '&format=xlsx'; }
+    else if (a === 'callsheet') { callSheetDialog(ids()); }
     else if (a === 'enrich') { const r = await api('/api/leads/bulk', { body: { ids: ids(), action: 'enrich' } }); done(`Enriching ${r.count} lead(s) in the background — see Find leads → jobs`); }
     else if (a === 'xcheck') {
       modal('Cross-check on Indian directories', `<p>Look up the ${n} selected lead(s) on <b>IndiaMART</b> to add GST number, TrustSEAL, nature of business, contact person and IndiaMART rating. Leads outside India are skipped.</p><label class="check"><input type="checkbox" id="xc-jd"> Also check <b>JustDial</b> (adds a second rating &amp; review count)</label><p class="small muted">Runs in the browser window in the background — see Find leads → Search jobs.</p>`,
@@ -545,6 +548,51 @@ async function enrollModal(ids) {
     <div class="field"><label class="f">Sequence</label><select id="en-seq">${seqs.map(s => opt(s.id, s.name + (s.active ? '' : ' (paused)'))).join('')}</select></div>
     <p class="small muted">Leads without an email, on the do-not-contact list, with bounced emails, or already in this sequence are skipped automatically. Emails go out one at a time within your sending window and daily limit, and each lead's sequence stops as soon as they reply.</p>`,
     [{ label: 'Cancel' }, { label: 'Add to sequence', cls: 'pri', onClick: async bg => { const r = await api('/api/leads/bulk', { body: { ids, action: 'enroll', value: $('#en-seq', bg).value } }); toast(`${r.added} added, ${r.skipped} skipped`); S.sel.clear(); if ($('#l-tbl')) loadLeads(); } }]);
+}
+// ------------------------------------------------------------------ printable call sheets (PDF) for the sales team
+function callSheetDialog(ids) {
+  let C = { fmt: 'standard', lang: 'en', callers: '' };
+  try { C = Object.assign(C, JSON.parse(localStorage.getItem('ld.callsheet') || '{}')); } catch (e) { }
+  const fromSel = ids && ids.length;
+  const total = ($('#l-total') && $('#l-total').textContent) || '';
+  const formats = [
+    ['standard', 'Standard', 'For everyday calling', 'A4 sideways · about 8 a page · business, contact person, area, phone · boxes for 3 tries and the result · next call date · notes'],
+    ['detailed', 'Detailed', 'For important leads', 'A4 upright · 4 a page · contact person, all numbers, address, Google rating, last call and notes · result boxes and space for monthly need'],
+    ['minimal', 'Minimal', 'For quick calling rounds', 'A4 upright · about 25 a page · only business, city, phone, a “called” box and a notes line'],
+  ];
+  const body = `<p style="margin-top:0">${fromSel ? `The <b>${ids.length}</b> lead${ids.length > 1 ? 's' : ''} you ticked` : `The leads matching your current filters <span class="muted">(${esc(total)})</span>`}, grouped by category, best leads first.
+      Leads that are <b>Won</b>, <b>Lost / not interested</b>, marked do-not-call or have no phone number are left out.</p>
+    <div class="cs-fmts">${formats.map(([k, l, w, d]) => `<label class="cs-fmt ${C.fmt === k ? 'on' : ''}"><input type="radio" name="cs-fmt" value="${k}" ${C.fmt === k ? 'checked' : ''}>
+      <b>${l}</b> <span class="muted small">— ${w}</span><div class="small muted" style="margin-top:4px">${d}</div></label>`).join('')}</div>
+    <div class="row" style="margin-top:14px;align-items:center"><b style="width:110px">Language</b>
+      <div class="chips" id="cs-lang">${[['en', 'English'], ['hi', 'हिंदी (Hindi)'], ['both', 'English + हिंदी']].map(([k, l]) => `<span class="chip ${C.lang === k ? 'on' : ''}" data-l="${k}">${l}</span>`).join('')}</div></div>
+    <div class="row" style="margin-top:12px;align-items:flex-start"><b style="width:110px;padding-top:8px">Callers</b>
+      <div style="flex:1"><input type="text" id="cs-callers" value="${esc(C.callers)}" placeholder="Optional, e.g. Amit, Rahul, Pooja" style="width:100%">
+      <div class="small muted" style="margin-top:4px">Leave empty for one sheet. With names, the leads are shared out fairly (each gets a similar mix of good leads) and every caller gets their own pages with their name on top.</div></div></div>`;
+  const qs = () => {
+    C.fmt = $('input[name=cs-fmt]:checked', bg).value; C.callers = $('#cs-callers', bg).value.trim();
+    try { localStorage.setItem('ld.callsheet', JSON.stringify(C)); } catch (e) { }
+    const base = fromSel ? 'ids=' + ids.join(',') + '&sort=score&dir=desc' : lqString({ page: '', per_page: '' });
+    return `${base}&fmt=${C.fmt}&lang=${C.lang}&callers=${encodeURIComponent(C.callers)}`;
+  };
+  const bg = modal('🖨 Call sheets for your sales team', body, [
+    { label: 'Preview', onClick: () => { window.open('/api/callsheet?' + qs() + '&as=html', '_blank'); return false; } },
+    { label: '⇩ Download PDF', cls: 'pri', onClick: async () => {
+      toast('Making the PDF…');
+      let r;
+      try { r = await fetch('/api/callsheet?' + qs()); } catch (e) { toast('Could not reach LeadDesk. Is the app still running?', true); return false; }
+      const type = r.headers.get('content-type') || '';
+      if (type.includes('application/json')) { const j = await r.json(); toast(j.error || 'Could not make the call sheet', true); return false; }
+      if (type.includes('text/html')) { const w = window.open('', '_blank'); if (w) { w.document.write(await r.text()); w.document.close(); } toast('Press Ctrl+P and choose “Save as PDF”', true); return; }
+      const blob = await r.blob(), a = document.createElement('a');
+      const name = ((r.headers.get('content-disposition') || '').match(/filename="?([^"]+)"?/) || [])[1] || 'call-sheet.pdf';
+      a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      const left = +(r.headers.get('x-left-out') || 0);
+      toast(`Call sheet ready: ${r.headers.get('x-leads') || ''} leads${left ? ` (${left} without a phone number left out)` : ''}`);
+    } },
+  ]);
+  $$('input[name=cs-fmt]', bg).forEach(i => i.onchange = () => $$('.cs-fmt', bg).forEach(l => l.classList.toggle('on', $('input', l).checked)));
+  $$('#cs-lang [data-l]', bg).forEach(c => c.onclick = () => { C.lang = c.dataset.l; $$('#cs-lang .chip', bg).forEach(x => x.classList.toggle('on', x === c)); });
 }
 function exportLeads() {
   modal('Export leads', `<p>Exports the leads matching your current filters (${$('#l-total')?.textContent || ''}).</p>`,

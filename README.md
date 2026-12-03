@@ -136,6 +136,14 @@ gate for remote use, and protection of the laptop app against requests from othe
 **4.1:** phone access without a domain (free workers.dev address, set up in one go), and the local AI now detects your
 graphics card (e.g. GTX 1650), recommends a model that fits it and has a speed test.
 **4.2:** phone access with **no card** (no Zero Trust needed), and step-by-step Ollama setup below.
+**4.2.5: printable call sheets for your sales team.** Leads → **🖨 Call sheets** (or tick leads → 🖨 Call sheet) makes a
+PDF to print and hand out: leads grouped by category, best first, with boxes to tick for 3 tries and the result (Interested,
+Wants sample / rates, Call back, No answer / busy, Not interested, Wrong number), the next call date and notes.
+Three layouts — **Standard** (A4 sideways, about 8 a page, for everyday calling), **Detailed** (5 a page with contact
+person, all numbers, address, rating and the last call) and **Minimal** (about 25 a page: name, city, phone) — in
+English, Hindi or both. Type caller names to share the leads out fairly, each caller on their own pages. Won, Lost,
+do-not-call and leads without a phone are left out. **Select all shown** keywords on Find (laptop) and **All** (phone).
+
 **4.2.4:** **Keep going until good leads run out** is on the laptop's Find leads page too (next to Start search).
 Switching it on while a state is shown selects all its places. Results per search can be typed up to 200 on the laptop.
 
