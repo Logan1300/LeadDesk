@@ -25,6 +25,9 @@
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; background: var(--bg); color: var(--ink); }
+/* no zooming: no double-tap zoom, no Chrome text auto-sizing, nothing wider than the screen */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; touch-action: manipulation; overflow-x: clip; }
+body { overflow-x: clip; -webkit-tap-highlight-color: transparent; }
 body { font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif; -webkit-font-smoothing: antialiased;
   overscroll-behavior-y: contain; min-height: 100dvh; }
 button, input, select, textarea { font: inherit; color: inherit; }
@@ -89,7 +92,7 @@ a.item { color: inherit; } a.item svg { color: var(--brand); }
 .chips.scroll { flex-wrap: nowrap; overflow-x: auto; margin: 0 -16px; padding: 2px 16px 6px; scrollbar-width: none; }
 .chips.scroll::-webkit-scrollbar { display: none; }
 .chip { border: 1px solid var(--line2); background: var(--surface); border-radius: 999px; padding: 7px 13px; font-size: 14px; cursor: pointer; white-space: nowrap;
-  display: inline-flex; align-items: center; gap: 6px; user-select: none; }
+  display: inline-flex; align-items: center; gap: 6px; user-select: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .chip.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 .chip .x { opacity: .7; }
 .chip.done::after { content: "✓"; font-size: 12px; opacity: .6; }
@@ -249,3 +252,14 @@ details.fold[open] > summary::after { content: "–"; }
 .layers { counter-reset: l; list-style: none; padding: 0; margin: 0; }
 .layers li { counter-increment: l; display: grid; grid-template-columns: 28px 1fr; gap: 10px; padding: 8px 0; font-size: 14px; }
 .layers li::before { content: counter(l); width: 24px; height: 24px; border-radius: 50%; background: var(--green-soft); color: var(--green); display: grid; place-items: center; font-weight: 800; font-size: 13px; }
+/* switching screens: dim the old one briefly instead of flashing a blank page */
+#main.busy { opacity: .45; pointer-events: none; transition: opacity .15s .1s; }
+/* Find: 3 steps */
+.step { display: flex; align-items: center; gap: 10px; margin: 22px 2px 8px; }
+.step h2 { font-size: 18px; margin: 0; font-weight: 750; }
+.step .n { width: 26px; height: 26px; border-radius: 50%; background: var(--brand); color: #fff; display: grid; place-items: center; font-weight: 800; font-size: 14px; flex: none; }
+.pickline { display: flex; align-items: center; gap: 12px; min-height: 30px; margin: 0 2px 8px; font-size: 14px; }
+.linkbtn { border: 0; background: none; padding: 4px 0; color: var(--brand); font-weight: 600; font-size: 14px; cursor: pointer; flex: none; }
+.linkbtn[hidden] { display: none; }
+.badge.on { background: var(--ink); color: var(--bg); }
+#f-area { font-weight: 600; }

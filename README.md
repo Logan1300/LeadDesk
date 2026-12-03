@@ -136,6 +136,11 @@ gate for remote use, and protection of the laptop app against requests from othe
 **4.1:** phone access without a domain (free workers.dev address, set up in one go), and the local AI now detects your
 graphics card (e.g. GTX 1650), recommends a model that fits it and has a speed test.
 **4.2:** phone access with **no card** (no Zero Trust needed), and step-by-step Ollama setup below.
+**4.2.2 (calmer phone app):** the phone app no longer zooms in and out, flickers or jumps: screens only redraw
+when something changed, saving keeps your place, and Find is now 3 simple steps (what to look for → where → Start) with
+the extra settings in one Options box. Data to the phone is compressed (Find loads about 7× less) and Find opens
+instantly from the phone's saved copy. On Android, close and reopen the app once after updating.
+
 **4.2.1 (merged with 3.1):** state-wise cities and fair Google Maps scoring —
 - **Fair scoring for Google-Maps-only searches.** A lead found only on Google Maps is no longer marked down for the
   GST number and "listed on several directories" points that only an IndiaMART / JustDial check can give: its Fit is

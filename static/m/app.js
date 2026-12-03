@@ -173,6 +173,8 @@ const confirmSheet = (title, text, label = 'Confirm', cls = 'pri') => new Promis
     S.sheetClose = () => res(false);
   });
 });
+// Replace an element's content only when it actually changed (no flicker, no lost taps or scroll).
+function paint(el, html) { if (!el) return false; if (el._html === html) return false; el._html = html; el.innerHTML = html; return true; }
 function every(ms, fn) { S.timers.push(setInterval(() => { if (!document.hidden) fn(); }, ms)); }
 function clearTimers() { S.timers.forEach(clearInterval); S.timers = []; }
 const opt = (v, l, cur) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(l)}</option>`;
@@ -182,8 +184,8 @@ const segLabel = k => ((S.meta && S.meta.segments) || []).find(s => s.key === k)
 const telHref = p => 'tel:' + String(p || '').replace(/[^\d+]/g, '');
 
 function topbar(title, { back, sub, right = '' } = {}) {
-  $('#top').innerHTML = `${back ? `<button class="iconbtn" id="tb-back" aria-label="Back">${ic('back')}</button>` : ''}
-    <div class="grow"><h1 class="ell">${esc(title)}</h1>${sub ? `<div class="sub ell">${esc(sub)}</div>` : ''}</div>${right}`;
+  paint($('#top'), `${back ? `<button class="iconbtn" id="tb-back" aria-label="Back">${ic('back')}</button>` : ''}
+    <div class="grow"><h1 class="ell">${esc(title)}</h1>${sub ? `<div class="sub ell">${esc(sub)}</div>` : ''}</div>${right}`);
   if (back) $('#tb-back').onclick = () => (history.length > 1 ? history.back() : go(typeof back === 'string' ? back : '#/home'));
 }
 const go = h => { location.hash = h; };
@@ -229,7 +231,7 @@ const routes = {};
 const NAV = [['home', 'Home', 'home'], ['find', 'Find', 'search'], ['leads', 'Leads', 'list'], ['agenda', 'Follow-ups', 'cal'], ['more', 'More', 'more']];
 function renderNav(active) {
   const due = S.status ? (S.status.counts.due_today || 0) : 0;
-  $('#nav').innerHTML = NAV.map(([k, l, i]) => `<a href="#/${k}" class="${active === k ? 'on' : ''}">${ic(i)}<span>${l}</span>${k === 'agenda' && due ? `<span class="cnt">${due > 99 ? '99+' : due}</span>` : ''}</a>`).join('');
+  paint($('#nav'), NAV.map(([k, l, i]) => `<a href="#/${k}" class="${active === k ? 'on' : ''}">${ic(i)}<span>${l}</span>${k === 'agenda' && due ? `<span class="cnt">${due > 99 ? '99+' : due}</span>` : ''}</a>`).join(''));
 }
 async function route() {
   if (S.rec) S.rec.stop();
@@ -244,11 +246,23 @@ async function route() {
   const navKey = { home: 'home', find: 'find', job: 'find', jobs: 'find', leads: 'leads', lead: 'leads', agenda: 'agenda', call: 'agenda', more: 'more', replies: 'more', add: 'leads', settings: 'more' }[name] || 'home';
   renderNav(navKey);
   const fn = routes[name] || routes.home;
-  $('#main').innerHTML = '<div class="empty faint">Loading…</div>';
-  window.scrollTo(0, 0);
+  const main = $('#main'), same = hash === S.lastRoute, keepY = window.scrollY;
+  S.scrollMem = S.scrollMem || {};
+  if (S.lastRoute) S.scrollMem[S.lastRoute] = keepY;
+  const backY = ['leads', 'agenda', 'jobs'].includes(name) ? (S.scrollMem[hash] || 0) : 0;
+  const seq = S.routeSeq = (S.routeSeq || 0) + 1;
+  main._html = null;
+  if (!same) {
+    // keep the old screen (dimmed) for a moment instead of flashing a blank page
+    main.classList.add('busy');
+    clearTimeout(S.loadT);
+    S.loadT = setTimeout(() => { if (S.routeSeq === seq && main.classList.contains('busy')) { main.innerHTML = '<div class="empty faint">Loading…</div>'; main.classList.remove('busy'); window.scrollTo(0, 0); } }, 450);
+  }
   S.lastRoute = hash;
-  try { await fn(args, q); }
+  const done = () => { if (S.routeSeq !== seq) return; clearTimeout(S.loadT); main.classList.remove('busy'); window.scrollTo(0, same ? keepY : backY); };
+  try { await fn(args, q); done(); }
   catch (e) {
+    done();
     if (e instanceof NetErr && e.kind === 'unpaired') return;
     $('#main').innerHTML = `<div class="empty"><b>Could not load this screen</b>${esc(netMsg(e.kind) || e.message)}<div style="margin-top:14px"><button class="btn" id="rt-retry">Try again</button></div></div>`;
     $('#rt-retry').onclick = route;
@@ -387,15 +401,16 @@ routes.home = async () => {
   topbar((S.status && S.status.profile.company) || 'LeadDesk', { right: `<button class="iconbtn" id="h-ref" aria-label="Refresh">${ic('refresh')}</button>` });
   $('#h-ref').onclick = () => { buzz(); routes.home(); };
   const draw = async () => {
-    const s = await api('/api/m/status', { quiet: true });
-    S.status = s; renderNav('home');
+    const [s, hot] = await Promise.all([api('/api/m/status', { quiet: true }), hotLeads()]);
+    if (!location.hash.startsWith('#/home') && location.hash !== '') return;
+    S.status = s; renderNav('home'); S.homeLive = !!s.job;
     if (!s._stale && s.time) { SKEW = Math.round((Date.now() - Date.parse(s.time.replace(' ', 'T'))) / 900000) * 900000; LS.set('skew', SKEW); }
     topbar(s.profile.company || 'LeadDesk', { right: `<button class="iconbtn" id="h-ref" aria-label="Refresh">${ic('refresh')}</button>` });
     $('#h-ref').onclick = () => { buzz(); draw(); };
     const c = s.counts, j = s.job, b = s.power.battery;
     const stale = s._stale;
     const pct = j && j.total ? Math.round(j.progress / j.total * 100) : null;
-    $('#main').innerHTML = `
+    const changed = paint($('#main'), `
     ${pushPrompt()}
     <div class="machine">
       <div class="head"><span class="dot ${stale ? 'off' : j && j.status === 'paused' ? 'warn' : 'live'}"></span>
@@ -419,20 +434,13 @@ routes.home = async () => {
       <div data-go="#/replies"><b>${fmtN(c.replies)}</b><span>replies</span></div>
       <div data-go="#/agenda"><b>${fmtN(c.calls_today)}</b><span>calls today</span></div>
     </div>
-    <div class="section-h"><h2>Email campaign</h2></div>
-    <div class="list">
-      ${s.email.configured ? `<label class="switch"><div class="grow"><div class="t" style="font-weight:600">Automatic sending</div><div class="small muted">${s.email.sent_today}/${s.email.limit} sent today · ${fmtN(s.email.active)} leads in sequences</div></div><input type="checkbox" id="h-email" ${s.email.enabled ? 'checked' : ''}></label>`
-      : `<div class="item"><div class="grow"><div class="t">Mailbox not connected</div><div class="s">Connect Gmail or Zoho on the laptop: Settings → Email.</div></div></div>`}
-      ${s.email.alert ? `<div class="item"><div class="notice warn" style="margin:0">${esc(s.email.alert)}</div></div>` : ''}
-    </div>
-    <div id="h-recent"></div>
-    <div class="section-h"><h2>Quick add</h2></div>
-    <div class="actions">
-      <a class="act" href="#/add">${ic('plus')}New lead</a>
-      <a class="act" href="#/add?tab=paste">${ic('list')}From text</a>
-      ${'contacts' in navigator ? `<a class="act" href="#/add?tab=contacts">${ic('contacts')}From contacts</a>` : ''}
-      <a class="act" href="#/jobs">${ic('robot')}Searches</a>
-    </div>`;
+    ${hot.length ? `<div class="section-h"><h2>Call these first</h2><a href="#/leads?grade=A,B">See all</a></div><div class="list" id="h-recent">${hot.map(leadRow).join('')}</div>` : ''}
+    ${s.email.configured ? `<div class="section-h"><h2>Emails</h2></div>
+    <div class="list"><label class="switch"><div class="grow"><div class="t" style="font-weight:600">Automatic sending</div><div class="small muted">${s.email.sent_today}/${s.email.limit} sent today · ${fmtN(s.email.active)} leads in sequences</div></div><input type="checkbox" id="h-email" ${s.email.enabled ? 'checked' : ''}></label>
+      ${s.email.alert ? `<div class="item"><div class="notice warn" style="margin:0">${esc(s.email.alert)}</div></div>` : ''}</div>` : ''}
+    <a class="btn block" style="margin-top:16px" href="#/add">${ic('plus', 'sm')} Add a lead</a>`);
+    if (!changed) return;
+    if ($('#h-recent')) bindLeadRows($('#h-recent'));
     $$('[data-go]').forEach(d => d.onclick = () => go(d.dataset.go));
     if ($('#h-email')) $('#h-email').onchange = async e => {
       const on = e.target.checked;
@@ -440,19 +448,15 @@ routes.home = async () => {
       try { await api('/api/m/email_sending', { body: { on } }); toast(on ? 'Email sending is on' : 'Email sending paused'); } catch (x) { e.target.checked = !on; }
     };
     bindPushPrompt();
-    loadRecentLeads();
   };
   await draw();
-  every(5000, async () => { if (location.hash === '' || location.hash.startsWith('#/home')) { try { await draw(); } catch (e) { } } });
+  // every 5 s while a search runs, otherwise every 30 s — and only redraw when something changed
+  let tick = 0;
+  every(5000, async () => { tick++; if ((location.hash === '' || location.hash.startsWith('#/home')) && (S.homeLive || tick % 6 === 0)) { try { await draw(); } catch (e) { } } });
 };
-async function loadRecentLeads() {
-  const box = $('#h-recent'); if (!box) return;
-  try {
-    const r = await api('/api/leads?sort=score&dir=desc&per_page=5&stage=New,Contacted,Follow-up,Interested&grade=A,B', { quiet: true });
-    if (!r.rows.length) return;
-    box.innerHTML = `<div class="section-h"><h2>Hottest leads</h2><a href="#/leads?grade=A,B">See all</a></div><div class="list">${r.rows.map(leadRow).join('')}</div>`;
-    bindLeadRows(box);
-  } catch (e) { }
+async function hotLeads() {
+  try { return (await api('/api/leads?sort=score&dir=desc&per_page=5&stage=New,Contacted,Follow-up,Interested&grade=A,B', { quiet: true })).rows || []; }
+  catch (e) { return []; }
 }
 
 // ------------------------------------------------------------------ push notifications
@@ -489,174 +493,228 @@ async function disablePush() {
 }
 
 // ================================================================== FIND (new search)
-const F = Object.assign({ market: 'india', country: '*', keywords: [], places: [], extra: [], enrich: true, xIM: true, xJD: false, xMax: 40, limit: 40, skip: true, allCities: false, kwFilter: '', state: '' }, LS.get('find', {}));
+const F = Object.assign({ market: 'india', keywords: [], places: [], extra: [], enrich: true, xIM: true, xJD: false, xMax: 40, limit: 40, skip: true, kwFilter: '' }, LS.get('find', {}));
+if (![20, 40, 80].includes(F.limit)) F.limit = F.limit > 60 ? 80 : F.limit < 30 ? 20 : 40;
 const saveF = () => LS.set('find', { ...F, kwFilter: '' });
 const placeKey = p => p.label + '|' + p.country;
 const toPlace = c => ({ label: c.name, city: c.city, country: c.country, region: c.region || '', tier: c.tier || 2 });
 routes.find = async () => {
-  topbar('Find leads', { sub: 'Your laptop runs the search; you get the leads here', right: `<a class="iconbtn" href="#/jobs" aria-label="Searches">${ic('robot')}</a>` });
-  const o = await api('/api/m/search_options');
+  topbar('Find leads', { right: `<a class="iconbtn" href="#/jobs" aria-label="Searches">${ic('robot')}</a>` });
+  // Open at once from the copy saved on the phone; refresh it quietly in the background.
+  const cached = cacheGet('/api/m/search_options');
+  let o = cached && cached.j && cached.j.cities ? cached.j : null;
+  const fresh = api('/api/m/search_options', { quiet: !!o });
+  if (!o) o = await fresh;
   S.opts = o;
   if (!LS.get('findDefaults')) { F.xIM = o.defaults.crosscheck_indiamart; F.xJD = o.defaults.crosscheck_justdial; F.xMax = o.defaults.crosscheck_max; LS.set('findDefaults', 1); }
+  if (F.area === undefined) F.area = F.state ? 's:' + F.state : '';
   const m = $('#main');
   m.innerHTML = `
-    ${o.presets.length ? `<div class="section-h" style="margin-top:6px"><h2>Saved searches</h2></div><div class="list" id="f-presets"></div>` : ''}
-    ${o.recent.length ? `<details class="fold card" style="margin-top:12px"><summary>${ic('clock', 'sm')} Repeat a recent search</summary><div class="list" style="margin-top:10px" id="f-recent"></div></details>` : ''}
-    <div class="section-h"><h2>Market</h2></div>
-    <div class="seg" id="f-mkt"><button data-m="india">India</button><button data-m="global">Global (exports)</button></div>
-    <div id="f-countrybox" style="margin-top:8px"></div>
-    <div class="section-h"><h2>What to search <span class="faint small" id="kwn"></span></h2><button class="btn sm ghost" id="kw-top">Top 10 new</button></div>
-    <div id="kw-sel" class="chips" style="margin-bottom:10px"></div>
-    <input type="search" id="kw-q" placeholder="Search keywords, or type a new one" value="${esc(F.kwFilter)}">
+    <div id="f-saved"></div>
+    <div class="step"><span class="n">1</span><h2 class="grow">What to look for</h2><button class="btn sm ghost" id="kw-top">Top 10</button></div>
+    <div class="pickline"><span id="kwn" class="grow ell"></span><button class="linkbtn" id="kw-clear">Clear</button></div>
+    <input type="search" id="kw-q" placeholder="Filter, or type a new keyword" value="${esc(F.kwFilter)}" enterkeyhint="search">
     <div class="card" style="margin-top:10px;padding:4px 14px" id="kw-groups"></div>
-    <div class="section-h"><h2>Where <span class="faint small" id="cn"></span></h2><button class="btn sm ghost" id="c-clear">Clear</button></div>
-    <div class="chips scroll" id="c-groups"></div>
-    <div id="c-statebox" style="margin:6px 0"><select id="c-state" style="width:100%"></select><div id="c-statebar" class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap"></div></div>
-    <div id="c-sel" class="chips" style="margin:6px 0 10px"></div>
-    <input type="search" id="c-q" placeholder="Find a city or area, or type a new one">
+    <div class="step"><span class="n">2</span><h2 class="grow">Where</h2></div>
+    <div class="seg" id="f-mkt"><button data-m="india">India</button><button data-m="global">Abroad</button></div>
+    <select id="f-area" style="margin-top:10px"></select>
+    <div id="f-areabar" class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap"></div>
+    <div class="pickline"><span id="cn" class="grow ell"></span><button class="linkbtn" id="c-view">See all</button><button class="linkbtn" id="c-clear">Clear</button></div>
+    <input type="search" id="c-q" placeholder="Find a city or area, or type a new one" enterkeyhint="search">
     <div class="chips" id="c-list" style="margin-top:10px"></div>
-    <details class="fold card" style="margin-top:16px"><summary>${ic('filter', 'sm')} Options <span class="faint small" id="f-optsum" style="font-weight:400"></span></summary><div style="margin-top:6px" id="f-opts"></div></details>
-    <div class="sticky-go"><div class="grow est" id="f-est"></div><button class="btn sm" id="f-save" aria-label="Save this search">Save</button><button class="btn pri" id="f-go">${ic('play', 'sm')} Start</button></div>`;
-  const drawPresets = () => {
-    if (!$('#f-presets')) return;
-    $('#f-presets').innerHTML = o.presets.map(p => `<div class="item" data-p="${p.id}"><div class="grow"><div class="t ell">${esc(p.name)}</div><div class="s ell">${esc(presetSummary(p))}</div></div>
-      <button class="btn sm" data-run="${p.id}">${ic('play', 'sm')} Run</button></div>`).join('');
-    $$('#f-presets [data-run]').forEach(b => b.onclick = async e => { e.stopPropagation(); const r = await api(`/api/m/presets/${b.dataset.run}/run`, { body: {} }); toast('Search started on the laptop'); go('#/job/' + r.job_id); });
-    $$('#f-presets [data-p]').forEach(it => it.onclick = () => presetSheet(o.presets.find(p => p.id == it.dataset.p), o));
-  };
-  drawPresets();
-  if ($('#f-recent')) {
-    $('#f-recent').innerHTML = o.recent.map((r, i) => `<div class="item" data-i="${i}"><div class="grow"><div class="t ell">${esc(r.summary)}</div><div class="s">${ago(r.at)} · ${fmtN(r.added)} new</div></div><span class="small" style="color:var(--brand);font-weight:600">Load</span></div>`).join('');
-    $$('#f-recent [data-i]').forEach(it => it.onclick = () => { loadParams(o.recent[it.dataset.i].params); drawAll(); toast('Loaded — check it and press Start'); window.scrollTo({ top: $('#f-mkt').offsetTop - 80, behavior: 'smooth' }); });
-  }
-  const inMarket = c => F.market === 'india' ? c.country === 'India' : c.country !== 'India' && (F.country === '*' || c.country === F.country);
+    <details class="fold card" id="f-optbox" style="margin-top:18px"><summary>${ic('filter', 'sm')} Options <span class="faint small ell" id="f-optsum" style="font-weight:400"></span></summary><div style="margin-top:6px" id="f-opts"></div></details>
+    <div class="sticky-go"><div class="grow est" id="f-est"></div><button class="btn pri" id="f-go">${ic('play', 'sm')} Start</button></div>`;
+
+  const inMarket = c => F.market === 'india' ? c.country === 'India' : c.country !== 'India';
   const kwOk = k => k.market === 'both' || k.market === F.market || (!k.market && F.market === 'india');
-  const drawMkt = () => {
-    $$('#f-mkt button').forEach(b => b.classList.toggle('on', b.dataset.m === F.market));
-    const countries = [...new Set(o.cities.filter(c => c.country !== 'India').map(c => c.country))].sort();
-    $('#f-countrybox').innerHTML = F.market === 'global' ? `<select id="f-country">${opt('*', 'All countries', F.country)}${countries.map(c => opt(c, c, F.country)).join('')}</select>
-      <p class="small muted" style="margin:8px 2px 0">Tip: start with importers and food distributors — one importer supplies hundreds of shops abroad.</p>` : '';
-    if ($('#f-country')) $('#f-country').onchange = e => { F.country = e.target.value; drawCities(); };
+  const cKey = c => c.name + '|' + c.country;
+  const picked = c => F.places.some(p => placeKey(p) === cKey(c));
+  const groupsFor = () => o.city_groups.filter(g => g.market === F.market);
+  const areaRows = () => {
+    const a = F.area || '';
+    if (a.startsWith('s:')) return o.cities.filter(c => c.country === 'India' && c.region === a.slice(2)).sort((x, y) => x.tier - y.tier || x.name.localeCompare(y.name));
+    if (a.startsWith('c:')) return o.cities.filter(c => c.country === a.slice(2)).sort((x, y) => x.tier - y.tier || x.name.localeCompare(y.name));
+    if (a.startsWith('g:')) {
+      const g = groupsFor().find(x => x.key === a.slice(2));
+      if (g) return o.cities.filter(ct => g.names ? ct.country === 'India' && g.names.includes(ct.name) : g.areas ? ct.country === 'India' && ct.name.includes(',') : (g.countries || []).includes(ct.country) && ct.tier === 1);
+    }
+    return o.cities.filter(c => inMarket(c) && c.tier === 1);
+  };
+
+  // ---- saved & recent searches (folded away, only when there are any)
+  const drawSaved = () => {
+    const n = o.presets.length + o.recent.length;
+    $('#f-saved').innerHTML = n ? `<details class="fold card" style="margin:6px 0 4px"><summary>${ic('clock', 'sm')} Saved &amp; recent searches <span class="badge">${n}</span></summary>
+      ${o.presets.length ? `<div class="list" style="margin-top:10px">${o.presets.map(p => `<div class="item" data-p="${p.id}"><div class="grow"><div class="t ell">${esc(p.name)}</div><div class="s ell">${esc(presetSummary(p))}</div></div><button class="btn sm" data-run="${p.id}">${ic('play', 'sm')} Run</button></div>`).join('')}</div>` : ''}
+      ${o.recent.length ? `<div class="small faint" style="margin:12px 2px 4px">Recent — tap to load</div><div class="list">${o.recent.map((r, i) => `<div class="item" data-i="${i}"><div class="grow"><div class="t ell">${esc(r.summary)}</div><div class="s">${ago(r.at)} · ${fmtN(r.added)} new</div></div></div>`).join('')}</div>` : ''}</details>` : '';
+    $$('#f-saved [data-run]').forEach(b => b.onclick = async e => { e.stopPropagation(); const r = await api(`/api/m/presets/${b.dataset.run}/run`, { body: {} }); toast('Search started on the laptop'); go('#/job/' + r.job_id); });
+    $$('#f-saved [data-p]').forEach(it => it.onclick = () => presetSheet(o.presets.find(p => p.id == it.dataset.p), o));
+    $$('#f-saved [data-i]').forEach(it => it.onclick = () => { loadParams(o.recent[it.dataset.i].params); drawAll(); toast('Loaded — check it and press Start'); });
+  };
+
+  // ---- step 1: keywords (chips light up in place, nothing moves)
+  const kwCount = () => {
+    $('#kwn').innerHTML = F.keywords.length ? `<b>${F.keywords.length} picked:</b> ${esc(F.keywords.join(', '))}` : '<span class="faint">Nothing picked yet — open a buyer type below</span>';
+    $('#kw-clear').hidden = !F.keywords.length;
   };
   const drawKw = () => {
     F.keywords = F.keywords.filter(k => { const row = o.keywords.find(x => x.keyword === k); return !row || kwOk(row); });
-    $('#kw-sel').innerHTML = F.keywords.map(k => `<span class="chip on" data-rm="${esc(k)}">${esc(k)} <span class="x">×</span></span>`).join('');
-    $$('#kw-sel [data-rm]').forEach(c => c.onclick = () => { F.keywords = F.keywords.filter(x => x !== c.dataset.rm); drawKw(); est(); });
-    $('#kwn').textContent = F.keywords.length ? `${F.keywords.length} picked` : '';
+    kwCount();
     const q = F.kwFilter.trim().toLowerCase();
     const rows = o.keywords.filter(k => kwOk(k) && (!q || k.keyword.includes(q)));
     const groups = {};
     rows.forEach(k => (groups[k.segment] = groups[k.segment] || []).push(k));
     const order = o.segments.map(s => s.key);
+    const openNow = new Set($$('#kw-groups details[open]').map(d => d.dataset.g));
     let html = Object.keys(groups).sort((a, b) => order.indexOf(a) - order.indexOf(b)).map(g => {
       const sel = groups[g].filter(k => F.keywords.includes(k.keyword)).length;
-      return `<details class="kwgroup" ${q || sel ? 'open' : ''}><summary><span class="grow">${esc(segLabel(g))}</span><span class="badge">${sel ? sel + '/' : ''}${groups[g].length}</span></summary>
+      return `<details class="kwgroup" data-g="${esc(g)}" ${q || openNow.has(g) ? 'open' : ''}><summary><span class="grow">${esc(segLabel(g))}</span><span class="badge ${sel ? 'on' : ''}">${sel ? sel + ' / ' : ''}${groups[g].length}</span></summary>
         <div class="chips">${groups[g].map(k => `<span class="chip ${F.keywords.includes(k.keyword) ? 'on' : ''} ${k.last_run_at ? 'done' : ''}" data-k="${esc(k.keyword)}">${esc(k.keyword)}</span>`).join('')}</div></details>`;
     }).join('');
     if (q && !o.keywords.some(k => k.keyword === q)) html = `<div class="kwgroup"><button class="btn sm pri" id="kw-add">${ic('plus', 'sm')} Add “${esc(q)}” as a new keyword</button></div>` + html;
     $('#kw-groups').innerHTML = html || '<div class="empty small">No keywords match.</div>';
-    $$('#kw-groups [data-k]').forEach(c => c.onclick = () => { const k = c.dataset.k; F.keywords = F.keywords.includes(k) ? F.keywords.filter(x => x !== k) : [...F.keywords, k]; buzz(6); drawKw(); est(); });
+    $$('#kw-groups [data-k]').forEach(c => c.onclick = () => {
+      const k = c.dataset.k, on = !F.keywords.includes(k);
+      F.keywords = on ? [...F.keywords, k] : F.keywords.filter(x => x !== k);
+      c.classList.toggle('on', on); buzz(6);
+      const det = c.closest('details'), b = det && det.querySelector('.badge');
+      if (b) { const all = det.querySelectorAll('[data-k]').length, sel = det.querySelectorAll('[data-k].on').length; b.textContent = (sel ? sel + ' / ' : '') + all; b.classList.toggle('on', !!sel); }
+      kwCount(); est();
+    });
     if ($('#kw-add')) $('#kw-add').onclick = async () => {
       await api('/api/keywords', { body: { keywords: q, segment: 'other', priority: 1, market: F.market } });
       o.keywords.push({ keyword: q, segment: 'other', priority: 1, market: F.market }); F.keywords.push(q); F.kwFilter = ''; $('#kw-q').value = ''; drawKw(); est(); toast(`Keyword “${q}” saved`);
     };
   };
-  const drawCities = () => {
-    F.places = F.places.filter(p => F.market === 'india' ? p.country === 'India' : p.country !== 'India');
-    $('#c-groups').innerHTML = o.city_groups.filter(g => g.market === F.market).map(g => `<span class="chip" data-g="${g.key}">${esc(g.label)}</span>`).join('') +
-      `<span class="chip" id="c-all">${F.allCities ? 'Top cities only' : 'Show all cities'}</span>`;
-    $$('#c-groups [data-g]').forEach(c => c.onclick = () => {
-      const g = o.city_groups.find(x => x.key === c.dataset.g);
-      o.cities.filter(ct => g.names ? ct.country === 'India' && g.names.includes(ct.name) : g.areas ? ct.country === 'India' && ct.name.includes(',') : g.countries.includes(ct.country) && ct.tier === 1)
-        .forEach(ct => { const p = toPlace(ct); if (!F.places.some(x => placeKey(x) === placeKey(p))) F.places.push(p); });
-      buzz(); drawCities(); est();
-    });
-    $('#c-all').onclick = () => { F.allCities = !F.allCities; drawCities(); };
-    // India: pick a whole state
+
+  // ---- step 2: places
+  const placeCount = () => {
+    const grp = {}; F.places.forEach(p => { const g = p.region || p.country; grp[g] = (grp[g] || 0) + 1; });
+    const parts = Object.entries(grp).map(([g, n]) => `${esc(g)} ${n}`);
+    $('#cn').innerHTML = F.places.length ? `<b>${F.places.length} place${F.places.length > 1 ? 's' : ''}:</b> ${parts.join(', ')}` : '<span class="faint">No places picked yet</span>';
+    $('#c-clear').hidden = $('#c-view').hidden = !F.places.length;
+  };
+  const drawArea = () => {
+    $$('#f-mkt button').forEach(b => b.classList.toggle('on', b.dataset.m === F.market));
     const india = F.market === 'india';
-    $('#c-statebox').style.display = india ? '' : 'none';
-    $('#c-all').style.display = india && F.state ? 'none' : '';
-    const stRows = st => o.cities.filter(c => c.country === 'India' && c.region === st).sort((a, b) => a.tier - b.tier || a.name.localeCompare(b.name));
+    const gopts = groupsFor().map(g => opt('g:' + g.key, g.label, F.area)).join('');
+    let rest = '';
     if (india) {
       const counts = {}; o.cities.filter(c => c.country === 'India' && c.region).forEach(c => counts[c.region] = (counts[c.region] || 0) + 1);
-      $('#c-state').innerHTML = `<option value="">All of India — top cities</option>` + Object.keys(counts).sort().map(st => `<option value="${esc(st)}" ${F.state === st ? 'selected' : ''}>${esc(st)} — ${counts[st]} places</option>`).join('');
-      $('#c-state').onchange = e => { F.state = e.target.value; drawCities(); };
-      if (F.state) {
-        const rows = stRows(F.state), big = rows.filter(c => c.tier <= 2).length;
-        $('#c-statebar').innerHTML = `<button class="btn sm pri" data-st="all">Pick all ${rows.length}</button>${big && big < rows.length ? `<button class="btn sm" data-st="big">${big} big cities</button>` : ''}<button class="btn sm" data-st="top25">Top 25</button>`;
-        $$('#c-statebar [data-st]').forEach(b => b.onclick = () => {
-          F.places = F.places.filter(p => p.region !== F.state);
-          const pick = b.dataset.st === 'all' ? rows : b.dataset.st === 'big' ? rows.filter(c => c.tier <= 2) : rows.slice(0, 25);
-          pick.forEach(c => F.places.push(toPlace(c))); buzz(); drawCities(); est();
-        });
-      } else $('#c-statebar').innerHTML = '';
+      rest = `<optgroup label="A whole state">${Object.keys(counts).sort().map(st => opt('s:' + st, `${st} (${counts[st]})`, F.area)).join('')}</optgroup>`;
+    } else {
+      const counts = {}; o.cities.filter(c => c.country !== 'India').forEach(c => counts[c.country] = (counts[c.country] || 0) + 1);
+      rest = `<optgroup label="A country">${Object.keys(counts).sort().map(c => opt('c:' + c, `${c} (${counts[c]})`, F.area)).join('')}</optgroup>`;
     }
-    // picked places: one chip per state when many
-    const grp = {}; F.places.forEach(p => (grp[p.region || p.country] = grp[p.region || p.country] || []).push(p));
-    $('#c-sel').innerHTML = Object.entries(grp).map(([g, ps]) => ps.length > 6
-      ? `<span class="chip on" data-rmg="${esc(g)}">${esc(g)} · ${ps.length} places <span class="x">×</span></span>`
-      : ps.map(p => `<span class="chip on" data-rm="${esc(placeKey(p))}">${esc(p.label)}${F.market === 'global' ? ` <span class="small" style="opacity:.7">${esc(p.country)}</span>` : ''} <span class="x">×</span></span>`).join('')).join('');
-    $$('#c-sel [data-rm]').forEach(c => c.onclick = () => { F.places = F.places.filter(p => placeKey(p) !== c.dataset.rm); drawCities(); est(); });
-    $$('#c-sel [data-rmg]').forEach(c => c.onclick = () => { F.places = F.places.filter(p => (p.region || p.country) !== c.dataset.rmg); drawCities(); est(); });
-    $('#cn').textContent = F.places.length ? `${F.places.length} picked` : '';
-    const q = ($('#c-q').value || '').trim().toLowerCase();
-    let list = india && F.state && !q ? stRows(F.state)
-      : o.cities.filter(c => inMarket(c) && (q ? c.name.toLowerCase().includes(q) || (c.city || '').toLowerCase().includes(q) : (F.allCities || c.tier === 1)));
-    list = list.filter(c => !F.places.some(p => placeKey(p) === c.name + '|' + c.country)).slice(0, q ? 40 : india && F.state ? 400 : 60);
-    let html = list.map(c => `<span class="chip" data-c="${c.id}">${esc(c.name)}${F.market === 'global' && F.country === '*' ? ` <span class="faint small">${esc(c.country)}</span>` : ''}</span>`).join('');
-    if (q && !o.cities.some(c => c.name.toLowerCase() === q && inMarket(c))) html = `<button class="btn sm pri" id="c-add">${ic('plus', 'sm')} Add “${esc($('#c-q').value.trim())}”${F.market === 'global' ? (F.country !== '*' ? ' in ' + esc(F.country) : '') : ''}</button>` + html;
+    $('#f-area').innerHTML = opt('', india ? 'Top cities of India' : 'Top cities abroad', F.area) + (gopts ? `<optgroup label="Ready-made groups">${gopts}</optgroup>` : '') + rest;
+    if (!$$('#f-area option').some(x => x.selected && x.value === F.area)) { F.area = ''; $('#f-area').value = ''; }
+  };
+  const drawBar = () => {
+    const rows = areaRows(), allOn = rows.length && rows.every(picked);
+    const big = rows.filter(c => c.tier <= 2).length;
+    let h = rows.length ? `<button class="btn sm ${allOn ? '' : 'pri'}" data-a="all">${allOn ? 'Unpick these ' + rows.length : 'Pick all ' + rows.length}</button>` : '';
+    if ((F.area || '').startsWith('s:') && !allOn) {
+      if (big && big < rows.length) h += `<button class="btn sm" data-a="big">${big} big cities</button>`;
+      if (rows.length > 25) h += `<button class="btn sm" data-a="top25">Top 25</button>`;
+    }
+    $('#f-areabar').innerHTML = h;
+    $$('#f-areabar [data-a]').forEach(b => b.onclick = () => {
+      const keys = new Set(rows.map(cKey));
+      F.places = F.places.filter(p => !keys.has(placeKey(p)));
+      if (!allOn) (b.dataset.a === 'all' ? rows : b.dataset.a === 'big' ? rows.filter(c => c.tier <= 2) : rows.slice(0, 25)).forEach(c => F.places.push(toPlace(c)));
+      buzz(); drawList(); est();
+    });
+  };
+  const drawList = () => {
+    F.places = F.places.filter(p => F.market === 'india' ? p.country === 'India' : p.country !== 'India');
+    placeCount(); drawBar();
+    const qRaw = ($('#c-q').value || '').trim(), q = qRaw.toLowerCase();
+    const list = q ? o.cities.filter(c => inMarket(c) && (c.name.toLowerCase().includes(q) || (c.city || '').toLowerCase().includes(q))).slice(0, 40) : areaRows().slice(0, 400);
+    const showCountry = F.market === 'global' && !(F.area || '').startsWith('c:');
+    let html = list.map(c => `<span class="chip ${picked(c) ? 'on' : ''}" data-c="${c.id}">${esc(c.name)}${showCountry ? ` <span class="small" style="opacity:.6">${esc(c.country)}</span>` : q && c.region && F.market === 'india' && !c.name.includes(',') ? ` <span class="small" style="opacity:.6">${esc(c.region)}</span>` : ''}</span>`).join('');
+    if (q && !o.cities.some(c => c.name.toLowerCase() === q && inMarket(c))) html = `<button class="btn sm pri" id="c-add">${ic('plus', 'sm')} Add “${esc(qRaw)}”</button>` + html;
     $('#c-list').innerHTML = html || '<span class="small faint">Type to find more cities.</span>';
-    $$('#c-list [data-c]').forEach(ch => ch.onclick = () => { const c = o.cities.find(x => x.id == ch.dataset.c); F.places.push(toPlace(c)); buzz(6); drawCities(); est(); });
+    $$('#c-list [data-c]').forEach(ch => ch.onclick = () => {
+      const c = o.cities.find(x => x.id == ch.dataset.c), on = !picked(c);
+      F.places = on ? [...F.places, toPlace(c)] : F.places.filter(p => placeKey(p) !== cKey(c));
+      ch.classList.toggle('on', on); buzz(6); placeCount(); drawBar(); est();
+    });
     if ($('#c-add')) $('#c-add').onclick = async () => {
-      const name = $('#c-q').value.trim();
-      if (F.market === 'global' && F.country === '*') { toast('Pick the country first (above)', true); return; }
-      const country = F.market === 'india' ? 'India' : F.country;
-      await api('/api/cities', { body: { names: name, country, region: country === 'India' ? F.state : '' } });
+      const a = F.area || '';
+      const country = F.market === 'india' ? 'India' : a.startsWith('c:') ? a.slice(2) : '';
+      if (!country) { toast('Pick the country first (in the list above)', true); return; }
+      const region = country === 'India' && a.startsWith('s:') ? a.slice(2) : '';
+      await api('/api/cities', { body: { names: qRaw, country, region } });
       const o2 = await api('/api/m/search_options'); o.cities = o2.cities;
-      const c = o.cities.find(x => x.name.toLowerCase() === name.toLowerCase() && x.country === country);
-      F.places.push(c ? toPlace(c) : { label: name, city: name, country, region: country === 'India' ? F.state : '' });
-      $('#c-q').value = ''; drawCities(); est(); toast(`“${name}” saved to your cities`);
+      const c = o.cities.find(x => x.name.toLowerCase() === q && x.country === country);
+      F.places.push(c ? toPlace(c) : { label: qRaw, city: qRaw, country, region });
+      $('#c-q').value = ''; drawList(); est(); toast(`“${qRaw}” saved to your cities`);
     };
   };
+  const pickedSheet = () => {
+    const grp = {}; F.places.forEach(p => (grp[p.region || p.country] = grp[p.region || p.country] || []).push(p));
+    sheet(`<h3>Places picked</h3><div class="list" style="margin-top:10px">${Object.entries(grp).map(([g, ps]) => `<div class="item"><div class="grow"><div class="t">${esc(g)} · ${ps.length}</div><div class="s">${esc(ps.slice(0, 12).map(p => p.label).join(', '))}${ps.length > 12 ? '…' : ''}</div></div><button class="btn sm" data-rmg="${esc(g)}">Remove</button></div>`).join('')}</div>`, sh => {
+      $$('[data-rmg]', sh).forEach(b => b.onclick = () => { F.places = F.places.filter(p => (p.region || p.country) !== b.dataset.rmg); b.closest('.item').remove(); drawList(); est(); if (!F.places.length) closeSheet(); });
+    });
+  };
+
+  // ---- options (folded)
   const drawOpts = () => {
     const extraAvail = F.market === 'india' ? [['indiamart', 'IndiaMART'], ['tradeindia', 'TradeIndia'], ['justdial', 'JustDial'], ['web', 'Web search']] : [['web', 'Web search']];
     F.extra = F.extra.filter(x => extraAvail.some(([k]) => k === x));
-    $('#f-opts').innerHTML = `<div class="list" style="border:0">
-      <label class="switch"><div class="grow">Visit their websites for emails, mobiles &amp; WhatsApp</div><input type="checkbox" id="o-enrich" ${F.enrich ? 'checked' : ''}></label>
+    $('#f-opts').innerHTML = `<div class="field"><label class="f" for="o-limit">Results per search (more = slower)</label>
+      <div class="seg" id="o-limit">${[20, 40, 80].map(n => `<button data-n="${n}" class="${F.limit === n ? 'on' : ''}">${n}</button>`).join('')}</div></div>
+      <div class="list" style="border:0">
+      <label class="switch"><div class="grow">Visit their websites <div class="small muted">for emails, mobiles &amp; WhatsApp</div></div><input type="checkbox" id="o-enrich" ${F.enrich ? 'checked' : ''}></label>
       ${F.market === 'india' ? `<label class="switch"><div class="grow">Cross-check on IndiaMART <div class="small muted">GST, TrustSEAL, business type</div></div><input type="checkbox" id="o-xim" ${F.xIM ? 'checked' : ''}></label>
-      <label class="switch"><div class="grow">Cross-check on JustDial <div class="small muted">a second rating for local businesses</div></div><input type="checkbox" id="o-xjd" ${F.xJD ? 'checked' : ''}></label>` : ''}
+      <label class="switch"><div class="grow">Cross-check on JustDial <div class="small muted">a second rating</div></div><input type="checkbox" id="o-xjd" ${F.xJD ? 'checked' : ''}></label>` : ''}
       <label class="switch"><div class="grow">Skip searches done in the last 30 days</div><input type="checkbox" id="o-skip" ${F.skip ? 'checked' : ''}></label></div>
-      <div class="field" style="margin-top:8px"><label class="f">Also search these sites directly (Google Maps is always searched)</label><div class="chips">${extraAvail.map(([k, l]) => `<span class="chip ${F.extra.includes(k) ? 'on' : ''}" data-x="${k}">${l}</span>`).join('')}</div></div>
-      <div class="row"><div class="field grow"><label class="f" for="o-limit">Max results per search</label><input id="o-limit" type="number" inputmode="numeric" min="5" max="120" value="${F.limit}"></div>
-      ${F.market === 'india' ? `<div class="field grow"><label class="f" for="o-xmax">Cross-check at most</label><input id="o-xmax" type="number" inputmode="numeric" min="0" max="500" value="${F.xMax}"></div>` : ''}</div>`;
+      <div class="field" style="margin-top:8px"><label class="f">Also search these sites (Google Maps is always searched)</label><div class="chips">${extraAvail.map(([k, l]) => `<span class="chip ${F.extra.includes(k) ? 'on' : ''}" data-x="${k}">${l}</span>`).join('')}</div></div>
+      <button class="btn block" id="f-save" style="margin-top:12px">${ic('clock', 'sm')} Save this search / run it on a schedule</button>`;
     const bindc = (id, k) => { if ($(id)) $(id).onchange = e => { F[k] = e.target.checked; est(); }; };
     bindc('#o-enrich', 'enrich'); bindc('#o-xim', 'xIM'); bindc('#o-xjd', 'xJD'); bindc('#o-skip', 'skip');
-    $('#o-limit').onchange = e => { F.limit = Math.max(5, Math.min(120, +e.target.value || 40)); est(); };
-    if ($('#o-xmax')) $('#o-xmax').onchange = e => { F.xMax = +e.target.value || 0; };
-    $$('#f-opts [data-x]').forEach(c => c.onclick = () => { const k = c.dataset.x; F.extra = F.extra.includes(k) ? F.extra.filter(x => x !== k) : [...F.extra, k]; drawOpts(); est(); });
+    $$('#o-limit [data-n]').forEach(b => b.onclick = () => { F.limit = +b.dataset.n; $$('#o-limit button').forEach(x => x.classList.toggle('on', x === b)); est(); });
+    $$('#f-opts [data-x]').forEach(c => c.onclick = () => { const k = c.dataset.x; F.extra = F.extra.includes(k) ? F.extra.filter(x => x !== k) : [...F.extra, k]; c.classList.toggle('on'); est(); });
+    $('#f-save').onclick = () => { if (!F.keywords.length || !F.places.length) { toast('Pick keywords and places first', true); return; } presetSheet(null, o, buildParams()); };
   };
   const est = () => {
     const n = (1 + F.extra.length) * F.keywords.length * F.places.length;
     const mins = Math.round(n * (0.6 + F.limit / 60) * (F.enrich ? 1.6 : 1));
-    const dur = mins < 60 ? mins + ' min' : mins < 1440 ? (mins / 60).toFixed(1) + ' h' : (mins / 1440).toFixed(1) + ' days nonstop';
-    $('#f-est').innerHTML = n ? `<b>${n.toLocaleString('en-IN')}</b> search${n > 1 ? 'es' : ''} · about ${dur}${n > 300 ? '<br><span style="color:var(--amber)">Big run: biggest cities go first. You can stop it and press Resume later — finished searches are skipped.</span>' : n > 60 ? '<br><span style="color:var(--amber)">A long run — it can be stopped and resumed</span>' : ''}` : 'Pick keywords and cities';
-    $('#f-go').disabled = !n; $('#f-save').disabled = !n;
-    $('#f-optsum').textContent = [F.enrich && 'websites', F.market === 'india' && F.xIM && 'IndiaMART', F.market === 'india' && F.xJD && 'JustDial', ...F.extra].filter(Boolean).join(', ');
+    const dur = mins < 60 ? Math.max(1, mins) + ' min' : mins < 1440 ? (mins / 60).toFixed(1) + ' hours' : (mins / 1440).toFixed(1) + ' days';
+    $('#f-est').innerHTML = n ? `<b>${n.toLocaleString('en-IN')}</b> search${n > 1 ? 'es' : ''} · about ${dur}${n > 60 ? '<div class="small" style="color:var(--amber)">Long run: you can stop it and Resume later</div>' : ''}` : (!F.keywords.length ? 'Step 1: pick what to look for' : 'Step 2: pick places');
+    $('#f-go').disabled = !n;
+    $('#f-optsum').textContent = [F.limit + ' results', F.enrich && 'websites', F.market === 'india' && F.xIM && 'IndiaMART', F.market === 'india' && F.xJD && 'JustDial', ...F.extra].filter(Boolean).join(' · ');
     saveF();
   };
-  const drawAll = () => { drawMkt(); drawKw(); drawCities(); drawOpts(); est(); };
-  $$('#f-mkt button').forEach(b => b.onclick = () => { F.market = b.dataset.m; drawAll(); });
-  $('#kw-q').oninput = e => { F.kwFilter = e.target.value; drawKw(); };
-  $('#c-q').oninput = drawCities;
-  $('#kw-top').onclick = () => { o.keywords.filter(k => kwOk(k) && k.priority === 1 && !k.last_run_at && !F.keywords.includes(k.keyword)).slice(0, 10).forEach(k => F.keywords.push(k.keyword)); buzz(); drawKw(); est(); };
-  $('#c-clear').onclick = () => { F.places = []; drawCities(); est(); };
+  const drawAll = () => { drawSaved(); drawArea(); drawKw(); drawList(); drawOpts(); est(); };
+
+  $$('#f-mkt button').forEach(b => b.onclick = () => { if (F.market === b.dataset.m) return; F.market = b.dataset.m; F.area = ''; $('#c-q').value = ''; drawAll(); });
+  $('#f-area').onchange = e => { F.area = e.target.value; $('#c-q').value = ''; drawList(); };
+  let kt, ct;
+  $('#kw-q').oninput = e => { clearTimeout(kt); kt = setTimeout(() => { F.kwFilter = e.target.value; drawKw(); }, 200); };
+  $('#c-q').oninput = () => { clearTimeout(ct); ct = setTimeout(drawList, 200); };
+  $('#kw-top').onclick = () => {
+    const add = o.keywords.filter(k => kwOk(k) && k.priority === 1 && !k.last_run_at && !F.keywords.includes(k.keyword)).slice(0, 10).map(k => k.keyword);
+    if (!add.length) { toast('No new top keywords left — pick from the list'); return; }
+    F.keywords.push(...add); buzz(); drawKw(); est(); toast(`${add.length} keywords added`);
+  };
+  $('#kw-clear').onclick = () => { F.keywords = []; drawKw(); est(); };
+  $('#c-clear').onclick = () => { F.places = []; drawList(); est(); };
+  $('#c-view').onclick = pickedSheet;
   $('#f-go').onclick = async () => {
     $('#f-go').disabled = true;
     try { const r = await api('/api/jobs', { body: { type: 'scrape', params: buildParams() } }); buzz(30); toast('Search sent to your laptop'); go('#/job/' + r.id); }
     catch (e) { $('#f-go').disabled = false; }
   };
-  $('#f-save').onclick = () => presetSheet(null, o, buildParams());
   drawAll();
+  // the fresh list from the laptop (new keywords/cities, ticks for searches already done)
+  if (cached) fresh.then(n => {
+    if (!n || n._stale || !location.hash.startsWith('#/find')) return;
+    const sig = x => [x.keywords.length, x.cities.length, x.presets.length, x.recent.length, x.keywords.filter(k => k.last_run_at).length].join();
+    const changed = sig(n) !== sig(o);
+    Object.assign(o, n); S.opts = o;
+    if (changed) { drawSaved(); drawKw(); drawList(); }
+  }).catch(() => { });
 };
 function buildParams() {
   return {
@@ -668,7 +726,7 @@ function buildParams() {
 function loadParams(p) {
   F.market = p.market || ((p.places || [])[0]?.country && p.places[0].country !== 'India' ? 'global' : 'india');
   F.keywords = [...(p.keywords || [])]; F.places = (p.places || []).map(x => typeof x === 'string' ? { label: x, city: x, country: 'India' } : x);
-  F.extra = (p.sources || []).filter(s => s !== 'google_maps'); F.limit = p.limit || 40; F.enrich = p.enrich !== false; F.skip = (p.skip_recent_days ?? 30) > 0;
+  F.extra = (p.sources || []).filter(s => s !== 'google_maps'); F.limit = !p.limit ? 40 : p.limit > 60 ? 80 : p.limit < 30 ? 20 : 40; F.enrich = p.enrich !== false; F.skip = (p.skip_recent_days ?? 30) > 0;
   if (p.crosscheck) { F.xIM = !!p.crosscheck.crosscheck_indiamart; F.xJD = !!p.crosscheck.crosscheck_justdial; F.xMax = p.crosscheck.crosscheck_max || 40; } else { F.xIM = F.xJD = false; }
   saveF();
 }
@@ -703,7 +761,7 @@ function presetSheet(p, o, params) {
     if (!isNew) {
       $('#ps-del', sh).onclick = async () => { closeSheet(); if (await confirmSheet('Delete this saved search?', esc(p.name), 'Delete', 'red')) { await api(`/api/m/presets/${p.id}`, { method: 'DELETE' }); routes.find(); } };
       $('#ps-load', sh).onclick = async () => {
-        loadParams(p.params); closeSheet(); await routes.find(); toast('Change it, then Save → it updates this search');
+        loadParams(p.params); closeSheet(); await routes.find(); $('#f-optbox').open = true; toast('Change it, then tap Save in Options to update it');
         $('#f-save').onclick = async () => { await api(`/api/m/presets/${p.id}`, { method: 'PATCH', body: { params: buildParams() } }); toast('Saved search updated'); routes.find(); };
       };
     }
@@ -733,7 +791,8 @@ routes.job = async ([id]) => {
     const j = r.job, live = ['queued', 'running', 'paused'].includes(j.status);
     const pct = j.total ? Math.round(j.progress / j.total * 100) : 0;
     topbar(jobTitle(j), { back: '#/jobs', sub: jobState(j) + (j.started_at ? ' · started ' + ago(j.started_at) : '') });
-    $('#main').innerHTML = `
+    const logOpen = $('#j-log') && $('#j-log').open;
+    const changed = paint($('#main'), `
       <div class="card">
         ${live ? `<div class="bar"><i style="width:${Math.max(4, pct)}%"></i></div><div class="small muted">${esc(j.message || (j.status === 'queued' ? 'Waiting for the laptop to start it…' : 'Working…'))}${j.total ? ` · ${j.progress}/${j.total}` : ''}</div>` : `<div class="small muted">${esc(j.message || '')}</div>`}
         ${j.status === 'paused' ? `<div class="notice warn" style="margin:12px 0 0">✋ A website is asking “are you human?”. Solve it in the browser window on the laptop — the search waits up to 4 minutes.</div>` : ''}
@@ -743,7 +802,8 @@ routes.job = async ([id]) => {
       </div>
       ${r.leads.length ? `<div class="section-h"><h2>New leads</h2><span class="small muted">best first</span></div><div class="list">${r.leads.map(leadRow).join('')}</div>
         <div class="row" style="margin-top:10px"><button class="btn grow" id="j-call">${ic('phone', 'sm')} Call these</button><button class="btn grow" id="j-share">${ic('share', 'sm')} Share Excel</button></div>` : ''}
-      <details class="fold card" style="margin-top:14px"><summary>Laptop log</summary><div class="log" style="margin-top:10px">${esc(j.log || 'Nothing yet.')}</div></details>`;
+      <details class="fold card" id="j-log" style="margin-top:14px" ${logOpen ? 'open' : ''}><summary>Laptop log</summary><div class="log" style="margin-top:10px">${esc(j.log || 'Nothing yet.')}</div></details>`);
+    if (!changed) return live;
     bindLeadRows($('#main'));
     if ($('#j-resume')) $('#j-resume').onclick = async () => { const r = await api(`/api/jobs/${id}/resume`, { body: {} }); toast('Resuming on your laptop'); go('#/job/' + r.id); };
     if ($('#j-cancel')) $('#j-cancel').onclick = async () => { if (await confirmSheet('Stop this search?', 'Leads found so far are kept.', 'Stop search', 'red')) { await api(`/api/jobs/${id}/cancel`, { body: {} }); draw(); } };
@@ -793,11 +853,13 @@ routes.leads = async (_, q) => {
       $$('[data-s]', sh).forEach(it => it.onclick = () => { L.stage = it.dataset.s; closeSheet(); drawF(); load(true); });
     });
   };
-  let page = 1, rows = [];
+  let page = 1, rows = [], seq = 0;
   const load = async reset => {
     LS.set('lq', L);
     if (reset) { page = 1; rows = []; }
+    const my = ++seq;
     const r = await api('/api/leads?' + leadQuery({ page, per_page: 30 }));
+    if (my !== seq) return;   // an older, slower answer — ignore it
     rows = rows.concat(r.rows);
     $('#l-n').textContent = `${fmtN(r.total)} lead${r.total === 1 ? '' : 's'}${r._stale ? ' (saved copy)' : ''}`;
     $('#l-list').innerHTML = rows.length ? `<div class="list">${rows.map(leadRow).join('')}</div>${rows.length < r.total ? `<button class="btn block" style="margin-top:10px" id="l-more">Show more</button>` : ''}`
@@ -1168,21 +1230,21 @@ routes.more = async () => {
       <div class="item" id="mo-voice">${ic('mic')}<div class="grow"><div class="t">Voice notes language</div><div class="s">${LS.get('voiceLang', 'en-IN') === 'hi-IN' ? 'Hindi' : 'English (India)'}</div></div></div>
       ${!standalone() ? `<div class="item" id="mo-install">${ic('download')}<div class="grow"><div class="t">Install the app</div><div class="s">Icon on your home screen, full screen, alerts</div></div></div>` : ''}
     </div>
-    ${st ? `<div class="section-h"><h2>Laptop</h2></div>
-    <div class="card small"><dl class="kv">
+    <details class="fold card" style="margin-top:18px"><summary>${ic('laptop', 'sm')} About the laptop &amp; your data</summary>
+    ${st ? `<div class="small" style="margin-top:10px"><dl class="kv">
       <dt>Computer</dt><dd>${esc(st.laptop)}</dd><dt>LeadDesk</dt><dd>version ${esc(st.version)}</dd>
       <dt>Stays awake</dt><dd>${{ off: 'No — it may sleep', jobs: 'While a search runs', always: 'Always while LeadDesk is open' }[st.power.keep_awake]}</dd>
       ${st.power.battery ? `<dt>Battery</dt><dd>${st.power.battery.percent}% ${st.power.battery.plugged ? '(charging)' : '(on battery)'}</dd>` : ''}
       <dt>Starts with Windows</dt><dd>${st.power.supported ? (st.power.on ? 'Yes' : 'No') : '—'}</dd>
     </dl><p class="faint" style="margin:10px 0 0">Change these on the laptop: Settings → Phone app.</p></div>` : ''}
-    <div class="section-h"><h2>How your data is protected</h2></div>
-    <div class="card"><ol class="layers">
+    <div class="small faint" style="margin:14px 2px 6px">How your data is protected</div>
+    <ol class="layers">
       <li><span>Your leads stay on your laptop. This phone keeps only a small saved copy of the screens you opened.</span></li>
       ${st && st.remote_mode === 'cloudflare' && st.remote_login === 'key' ? '<li><span>The laptop opens the connection outwards through Cloudflare, so no port is open on your router. Cloudflare turns away any request without a paired phone\'s key before it reaches the laptop.</span></li>'
         : st && st.remote_mode === 'cloudflare' ? '<li><span>Cloudflare checks your login before anything reaches the laptop. The laptop opens the connection outwards, so no port is open on your router.</span></li><li><span>The laptop checks Cloudflare\'s signature on every request itself.</span></li>' : st && st.remote_mode === 'tailscale' ? '<li><span>Only devices in your private Tailscale network can reach the laptop.</span></li>' : ''}
       <li><span>This phone has its own key. Sign it out from the laptop at any time, and it can no longer connect.</span></li>
       <li><span>Backups, settings, deleting leads and the laptop screens can never be opened from a phone.</span></li>
-    </ol></div>
+    </ol></details>
     <button class="btn red block" style="margin-top:18px" id="mo-out">Sign out this phone</button>
     <p class="small faint" style="text-align:center;margin-top:14px">LeadDesk ${esc((st && st.version) || '')}</p>`;
   $('#mo-push').onchange = async e => { if (e.target.checked) { if (!(await enablePush())) e.target.checked = false; } else await disablePush(); routes.more(); };
@@ -1250,6 +1312,8 @@ async function boot(fresh) {
 }
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/m/sw.js', { scope: '/m/' }).catch(() => { });
+  // a new version of the app was installed: switch to it right away (once)
+  if (navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener('controllerchange', () => { if (!S.swReloaded) { S.swReloaded = true; location.reload(); } });
   navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.go) location.href = e.data.go; });
 }
 boot();

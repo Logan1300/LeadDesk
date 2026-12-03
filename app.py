@@ -162,6 +162,26 @@ def security_gate():
 
 
 @app.after_request
+def compress(resp):
+    """Squeeze text answers (lists of leads, cities, the app's own files) for the phone's slower connection."""
+    try:
+        if (resp.status_code != 200 or resp.direct_passthrough or resp.is_streamed or "Content-Encoding" in resp.headers
+                or "gzip" not in (request.headers.get("Accept-Encoding") or "")
+                or resp.mimetype not in ("application/json", "text/javascript", "application/javascript", "text/css", "text/html")):
+            return resp
+        data = resp.get_data()
+        if len(data) < 1400:
+            return resp
+        import gzip as _gz
+        resp.set_data(_gz.compress(data, 5))
+        resp.headers["Content-Encoding"] = "gzip"
+        resp.headers["Vary"] = "Accept-Encoding"
+    except Exception:
+        pass
+    return resp
+
+
+@app.after_request
 def security_after(resp):
     return remote.after(resp)
 
