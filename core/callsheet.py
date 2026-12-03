@@ -9,7 +9,7 @@ import json
 import re
 from datetime import datetime
 
-from core import db
+from core import callplan, db
 from core.library import SEGMENTS
 from core.utils import display_phone
 
@@ -67,6 +67,13 @@ WORDS = {
     "kg": ("kg", "किलो"),
     "best": ("Best leads first in each category.", "हर कैटेगरी में सबसे अच्छी लीड पहले।"),
     "grade": ("Grade", "ग्रेड"),
+    "today_title": ("Today's calls", "आज की कॉल"),
+    "sheet": ("Sheet no.", "शीट नं."),
+    "try_of": ("Try {n} of {m}", "कोशिश {n} / {m}"),
+    "new_lead": ("New — first call", "नई — पहली कॉल"),
+    "due_fu": ("Follow-up due", "फ़ॉलो-अप"),
+    "plan_note": ("Filled boxes = tries already made. Tick the next box for each try today.",
+                  "भरे बॉक्स = पिछली कोशिशें। आज की हर कोशिश पर अगला बॉक्स टिक करें।"),
 }
 RESULTS = ("r_int", "r_sample", "r_cb", "r_na", "r_ni", "r_wn")
 
@@ -79,8 +86,10 @@ class _T:
     def __init__(self, lang):
         self.lang = lang if lang in LANGS else "en"
 
-    def __call__(self, key, stacked=False):
+    def __call__(self, key, stacked=False, **fmt):
         en, hi = WORDS[key]
+        if fmt:
+            en, hi = en.format(**fmt), hi.format(**fmt)
         if self.lang == "en":
             return esc(en)
         if self.lang == "hi":
@@ -165,8 +174,12 @@ def _locality(r):
 
 def select_leads(where, vals, order):
     """The leads to print: the Leads page's filters/ticks, minus ones nobody should call."""
-    rows = db.q(f"""SELECT * FROM leads WHERE {where} AND do_not_contact=0 AND stage NOT IN ({",".join("?" * len(SKIP_STAGES))})
-                    {order}""", vals + list(SKIP_STAGES))
+    rows = db.q(f"""SELECT * FROM leads WHERE {where} AND do_not_contact=0 AND coalesce(plan_status,'')!='stopped'
+                    AND stage NOT IN ({",".join("?" * len(SKIP_STAGES))}) {order}""", vals + list(SKIP_STAGES))
+    return _with_last(rows)
+
+
+def _with_last(rows):
     callable_rows = [r for r in rows if (r.get("phone") or r.get("phone2") or r.get("whatsapp"))]
     left_out = len(rows) - len(callable_rows)
     # last call outcome / note per lead, for the detailed sheet
@@ -183,6 +196,28 @@ def select_leads(where, vals, order):
     return callable_rows, left_out
 
 
+def select_today(where, vals, callers=1, per_caller=30):
+    """Today's calls: every follow-up that is due (or late) first, then fresh leads to start, best first —
+    up to `per_caller` leads for each caller. Fresh leads come from the Leads page filters (all leads if none)."""
+    end = datetime.now().strftime("%Y-%m-%d 23:59:59")
+    base = f"do_not_contact=0 AND coalesce(plan_status,'')!='stopped' AND stage NOT IN ({','.join('?' * len(SKIP_STAGES))})"
+    due = db.q(f"""SELECT * FROM leads WHERE {base} AND next_followup_at IS NOT NULL AND next_followup_at<=?
+                   ORDER BY next_followup_at, score DESC""", list(SKIP_STAGES) + [end])
+    room = max(0, max(1, callers) * max(1, per_caller) - len(due))
+    fresh = db.q(f"""SELECT * FROM leads WHERE {where} AND {base} AND last_contacted_at IS NULL AND next_followup_at IS NULL
+                     ORDER BY score DESC, id LIMIT ?""", vals + list(SKIP_STAGES) + [room * 2 + 20]) if room else []
+    for r in due:
+        r["_due"] = True
+    rows, left = _with_last(due)
+    fresh_ok, left2 = _with_last(fresh)
+    return rows + fresh_ok[:room], left + left2
+
+
+def ordered_for_caller(rows):
+    """The exact order the leads are printed in (category by category), so results can be typed back in that order."""
+    return [r for _, g in _grouped(rows) for r in g]
+
+
 def split_between(rows, callers):
     """Share leads out fairly: inside each category, best lead to caller 1, next to caller 2, … so everyone gets a similar mix."""
     callers = [c for c in callers if c] or [""]
@@ -190,10 +225,12 @@ def split_between(rows, callers):
     by_seg = {}
     for r in rows:
         by_seg.setdefault(r.get("segment") or "other", []).append(r)
-    for seg_rows in by_seg.values():
-        seg_rows.sort(key=lambda r: (-(r.get("score") or 0), r.get("name") or ""))
+    for seg_rows in sorted(by_seg.values(), key=len, reverse=True):
+        seg_rows.sort(key=lambda r: (0 if r.get("_due") else 1, -(r.get("score") or 0), r.get("name") or ""))
+        # each category starts with whoever has the fewest leads so far, so totals stay even
+        order = sorted(callers, key=lambda c: (len(out[c]), callers.index(c)))
         for i, r in enumerate(seg_rows):
-            out[callers[i % len(callers)]].append(r)
+            out[order[i % len(order)]].append(r)
     return out
 
 
@@ -202,8 +239,8 @@ def _grouped(rows):
     groups = {}
     for r in rows:
         groups.setdefault(r.get("segment") or "other", []).append(r)
-    for g in groups.values():
-        g.sort(key=lambda r: (-(r.get("score") or 0), r.get("name") or ""))
+    for g in groups.values():   # due follow-ups first, then best score
+        g.sort(key=lambda r: (0 if r.get("_due") else 1, -(r.get("score") or 0), r.get("name") or ""))
     return sorted(groups.items(), key=lambda kv: order.index(kv[0]) if kv[0] in order else 999)
 
 
@@ -244,7 +281,11 @@ tbody tr:nth-child(even) td { background: #f4f4f2; }
 .ph2 { font-family: "Consolas", "DejaVu Sans Mono", monospace; font-size: 8.6pt; color: #333; white-space: nowrap; }
 .muted { color: #555; }
 .bx { display: inline-block; width: 9pt; height: 9pt; border: 1pt solid #111; border-radius: 1.5pt; background: #fff; vertical-align: -1.5pt; }
-.tries .bx { width: 11pt; height: 11pt; margin-right: 2pt; }
+.tries { white-space: nowrap; }
+.tries .bx { width: 9pt; height: 9pt; margin-right: 1.5pt; }
+.bx.done { background: #222; }
+.pl { font-size: 7pt; color: #444; margin-top: 2pt; line-height: 1.15; }
+.sheetno { display: inline-block; border: 1.4pt solid #111; border-radius: 4pt; padding: 1pt 6pt; font-weight: 800; font-size: 12pt; margin-left: 8pt; vertical-align: 3pt; }
 .res { display: grid; grid-template-columns: 1fr 1fr; gap: 2pt 6pt; font-size: 7.6pt; line-height: 1.15; }
 .res span { white-space: nowrap; display: flex; align-items: flex-start; }
 .res em { font-style: normal; }
@@ -272,31 +313,47 @@ tbody tr:nth-child(even) td { background: #f4f4f2; }
 """
 
 
-def _cover(t, caller, rows, company, fmt):
+def _cover(t, caller, rows, company, fmt, sheet_no=None, today=False):
     cats = _grouped(rows)
     cat_line = " &nbsp;·&nbsp; ".join(f"{t.seg(k)} <b>{len(v)}</b>" for k, v in cats)
     n = len(rows)
     return f"""<div class="cover"><div class="who">
-      <div class="t">{t('title')}</div><div class="co">{esc(company)}</div>
+      <div class="t">{t('today_title' if today else 'title')}{f'<span class="sheetno">{t("sheet")} {sheet_no}</span>' if sheet_no else ''}</div><div class="co">{esc(company)}</div>
       <div class="meta"><span>{t('caller')}: <span class="blank">{esc(caller)}</span></span>
         <span>{t('date')}: <span class="blank" style="min-width:80pt">{esc(_date(datetime.now().strftime('%Y-%m-%d'), t.lang))}</span></span>
         <span><b>{n}</b> {t('leads' if n != 1 else 'lead')}</span></div>
       <div class="cats">{cat_line}</div></div>
-      <div class="howto"><div>{t('howto')}</div><div class="muted">{t('best')} {t('return')}</div></div></div>"""
+      <div class="howto"><div>{t('howto')}</div><div>{t('plan_note')}</div><div class="muted">{t('best')} {t('return')}</div></div></div>"""
 
 
 def _results(t):
     return f'<div class="res {"stk" if t.lang == "both" else ""}">' + "".join(f'<span><i class="bx"></i><em>{t.res(k)}</em></span>' for k in RESULTS) + "</div>"
 
 
-def _tries(n=3):
-    return '<div class="tries">' + "".join('<i class="bx"></i>' for _ in range(n)) + "</div>"
+def _tries(r=None):
+    """One box per try in the call plan; tries already made are filled in, so the caller ticks the next one."""
+    p = callplan.plan()
+    done = min(p["tries"], (r or {}).get("call_attempts") or 0) if (r or {}).get("plan_status") != "resting" else p["tries"]
+    return '<div class="tries">' + "".join(f'<i class="bx{" done" if i < done else ""}"></i>' for i in range(p["tries"])) + "</div>"
+
+
+def _where_in_plan(t, r):
+    """A short line: 'New — first call', 'Try 3 of 6', 'Follow-up due'."""
+    p = callplan.plan()
+    if r.get("plan_status") == "resting":
+        return t("try_of", n=1, m=max(1, p["after_rest"]))
+    n = r.get("call_attempts") or 0
+    if not r.get("last_contacted_at"):
+        return t("new_lead")
+    if n:
+        return t("try_of", n=min(n + 1, p["tries"]), m=p["tries"])
+    return t("due_fu") if r.get("_due") else ""
 
 
 def _standard(t, groups, multi_state):
     out, i = [], 0
-    head = f"""<colgroup><col style="width:3%"><col style="width:23%"><col style="width:12%"><col style="width:12.5%"><col style="width:7%">
-      <col style="width:{25 if t.lang == 'both' else 21}%"><col style="width:6.5%"><col></colgroup>
+    head = f"""<colgroup><col style="width:3%"><col style="width:23%"><col style="width:12%"><col style="width:12%"><col style="width:9%">
+      <col style="width:{24 if t.lang == 'both' else 21}%"><col style="width:6.5%"><col></colgroup>
       <thead><tr><th class="num">#</th><th>{t('business', True)}</th><th>{t('area', True)}</th>
       <th>{t('phone', True)}</th><th>{t('tries', True)}</th><th>{t('result', True)}</th>
       <th>{t('next', True)}</th><th>{t('notes', True)}</th></tr></thead>"""
@@ -311,7 +368,7 @@ def _standard(t, groups, multi_state):
               <td><div class="nm">{esc(r.get('name'))}</div>{f'<div class="cp">{esc(who)}</div>' if who else ''}</td>
               <td>{esc(_short_city(r, multi_state))}{f'<div class="cp">{esc(loc)}</div>' if loc else ''}</td>
               <td><div class="ph">{esc(_main_phone(r))}</div>{f'<div class="ph2">{esc(_phone(alt))}</div>' if alt and r.get('phone') else ''}</td>
-              <td>{_tries()}</td><td>{_results(t)}</td><td><div class="datebox">__ / __</div></td><td><div class="line"></div><div class="line"></div></td></tr>""")
+              <td>{_tries(r)}<div class="pl">{_where_in_plan(t, r)}</div></td><td>{_results(t)}</td><td><div class="datebox">__ / __</div></td><td><div class="line"></div><div class="line"></div></td></tr>""")
         out.append("</tbody></table>")
     return "".join(out)
 
@@ -327,7 +384,7 @@ def _minimal(t, groups, multi_state):
             i += 1
             out.append(f"""<tr><td class="num">{i}</td><td><div class="nm">{esc(r.get('name'))}</div></td>
               <td>{esc(_short_city(r, multi_state))}</td><td><div class="ph">{esc(_main_phone(r))}</div></td>
-              <td style="text-align:center"><i class="bx" style="width:11pt;height:11pt"></i></td><td><div class="line" style="height:11pt"></div></td></tr>""")
+              <td style="text-align:center"><i class="bx" style="width:11pt;height:11pt"></i><div class="pl">{_where_in_plan(t, r)}</div></td><td><div class="line" style="height:11pt"></div></td></tr>""")
         out.append("</tbody></table>")
     return "".join(out)
 
@@ -378,14 +435,14 @@ def _detailed(t, groups, multi_state):
             out.append(f"""<div class="card"><div class="info">
                 <div class="head"><span class="muted">{i}.</span><span class="nm">{esc(r.get('name'))}</span>{f'<span class="badge">{t("grade")} {esc(grade)}</span>' if grade else ''}</div>
                 <div class="kv">{''.join(f'<b>{k}</b><span>{v}</span>' for k, v in kv)}</div></div>
-              <div class="call"><div class="pair"><span class="lbl">{L('tries')}</span>{_tries()}<span class="lbl" style="margin-left:auto;min-width:0">{L('next')}</span><span>__ / __</span></div>
+              <div class="call"><div class="pair"><span class="lbl">{L('tries')}</span>{_tries(r)}<span class="pl">{_where_in_plan(t, r)}</span><span class="lbl" style="margin-left:auto;min-width:0">{L('next')}</span><span>__ / __</span></div>
                 <div><div class="lbl" style="margin-bottom:2pt">{L('result')}</div>{_results(t)}</div>
                 <div class="pair"><span class="lbl">{L('need')}</span><span>________ {t('kg')}</span></div>
                 <div class="lines"><span class="lbl">{L('notes')}</span><div class="line"></div><div class="line"></div></div></div></div>""")
     return "".join(out)
 
 
-def build_html(rows, fmt="standard", lang="en", callers=None, company=""):
+def build_html(rows, fmt="standard", lang="en", callers=None, company="", sheet_ids=None, today=False):
     fmt = fmt if fmt in FORMATS else "standard"
     t = _T(lang)
     states = {(r.get("state") or "").strip().lower() for r in rows if r.get("state")}
@@ -397,7 +454,7 @@ def build_html(rows, fmt="standard", lang="en", callers=None, company=""):
             continue
         groups = _grouped(crow)
         inner = {"standard": _standard, "minimal": _minimal, "detailed": _detailed}[fmt](t, groups, multi_state)
-        body.append(f'<section class="caller-block">{_cover(t, caller, crow, company, fmt)}{inner}</section>')
+        body.append(f'<section class="caller-block">{_cover(t, caller, crow, company, fmt, (sheet_ids or {}).get(caller), today)}{inner}</section>')
     orient = "landscape" if fmt == "standard" else "portrait"
     lang_attr = "hi" if lang == "hi" else "en"
     title = f"{WORDS['title'][0]} — {company}"

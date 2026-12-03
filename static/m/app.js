@@ -1114,7 +1114,7 @@ async function callCard(ses) {
     <div class="where">${esc([l.category, l.city].filter(Boolean).join(' · '))}${l.rating ? ` · ★ ${l.rating}${l.reviews ? ` (${fmtN(l.reviews)})` : ''}` : ''}</div>
     <a class="bignum" href="${telHref(l.phone)}" id="cc-num">${esc(l.phone_display || l.phone || 'No number')}</a>
     <div class="ask">${l.contact_person ? `Ask for <b>${esc(l.contact_person)}</b>${l.designation ? ' (' + esc(l.designation) + ')' : ''}` : '<span class="muted">Ask for the owner or purchase manager — and note their name.</span>'}</div>
-    ${l.call_attempts ? `<div class="small" style="color:#F6B23C;margin-top:6px">${l.call_attempts} unanswered call${l.call_attempts > 1 ? 's' : ''} in a row — maybe WhatsApp first?</div>` : ''}
+    ${l.plan && l.plan.label ? `<div class="small" style="color:${{ stopped: '#E5484D', resting: '#B8A88E', trying: '#F6B23C', talking: '#3DD68C' }[l.plan.code] || 'inherit'};margin-top:6px">${esc(l.plan.label)}${l.plan.code === 'trying' ? ' — WhatsApp too?' : ''}</div>` : ''}
     <div class="callrow">
       <div><button class="round wa" id="cc-wa" ${l.wa ? '' : 'disabled style="opacity:.35"'} aria-label="WhatsApp">${ic('chat')}</button><div class="roundlab">WhatsApp</div></div>
       <div><button class="dial" id="cc-call" aria-label="Call">${ic('phone')}</button><div class="roundlab">Call</div></div>

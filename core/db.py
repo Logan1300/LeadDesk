@@ -146,6 +146,10 @@ CREATE INDEX IF NOT EXISTS ix_remote_log_at ON remote_log(at);
 CREATE TABLE IF NOT EXISTS remote_requests (
     rid TEXT PRIMARY KEY, device_id INTEGER, at TEXT, status INTEGER, body TEXT
 );
+CREATE TABLE IF NOT EXISTS sheets (                -- printed call sheets, so results can be typed back in
+    id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, caller TEXT DEFAULT '', kind TEXT DEFAULT '',
+    fmt TEXT DEFAULT '', lang TEXT DEFAULT '', lead_ids TEXT DEFAULT '[]', entered_at TEXT
+);
 CREATE TABLE IF NOT EXISTS presets (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL, params TEXT DEFAULT '{}',
@@ -174,7 +178,7 @@ def conn():
 # columns added after the first release — added to existing databases automatically
 MIGRATIONS = {
     "leads": [("country", "TEXT"), ("ratings", "TEXT DEFAULT '{}'"), ("rep_score", "INTEGER DEFAULT 0"),
-              ("crosschecked_at", "TEXT")],
+              ("crosschecked_at", "TEXT"), ("plan_status", "TEXT DEFAULT ''")],
     "keywords": [("market", "TEXT DEFAULT 'india'")],
     "templates": [("market", "TEXT DEFAULT ''")],
 }

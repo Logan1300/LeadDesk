@@ -83,6 +83,13 @@ function fullAddress(l) {
 }
 const stageOptions = cur => S.meta.stages.map(s => opt(s, s, cur)).join('');
 const segOptions = (cur, blank) => (blank ? opt('', blank, cur) : '') + S.meta.segments.map(s => opt(s.key, s.label, cur)).join('');
+// where a lead is in the call plan: "Try 3 of 6 · due Thu", "Resting till …", "Stopped — no answer after 7 tries"
+const PLAN_COLOR = { new: 'var(--ink2, #666)', trying: 'var(--amber)', resting: '#7a6a55', stopped: 'var(--red)', talking: 'var(--green)', closed: '' };
+function planBadge(l, small) {
+  const p = l.plan; if (!p || !p.label) return '';
+  const icon = { new: '○', trying: '↻', resting: '⏸', stopped: '■', talking: '●' }[p.code] || '';
+  return `<span class="plan-b" style="color:${PLAN_COLOR[p.code] || 'inherit'}${small ? ';font-size:12px' : ''}" title="Call plan">${icon} ${esc(p.label)}</span>`;
+}
 function hbars(items, max) {
   max = max || Math.max(1, ...items.map(i => i.n));
   return items.map(i => `<div class="hbar"><span class="lab" title="${esc(i.label)}">${esc(i.label)}</span><span class="trk"><i style="width:${(i.n / max * 100).toFixed(1)}%;${i.color ? 'background:' + i.color : ''}"></i></span><span class="num">${fmtN(i.n)}</span></div>`).join('');
@@ -489,7 +496,7 @@ async function loadLeads() {
     <td class="small">${l.phone ? `<a href="tel:${esc(l.phone)}">${esc(l.phone_display)}</a>${l.phone_type === 'mobile' ? ' <span title="mobile">📱</span>' : ''}` : '<span class="muted">no phone</span>'}
       <div style="max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${l.email ? `<span class="${l.email_status === 'bounced' ? 'muted' : ''}" title="${esc(l.email)} (${esc(l.email_status)})">✉ ${esc(l.email)}</span>` : (l.website ? `<span class="muted">🌐 ${esc(l.domain || '')}</span>` : '')}</div></td>
     <td class="small" style="white-space:nowrap">${l.next_followup_at ? `<span style="color:${dt(l.next_followup_at) < new Date() ? 'var(--red);font-weight:600' : 'inherit'}">◷ ${fmtDate(l.next_followup_at)}</span>` : ''}
-      <div class="muted">${l.last_contacted_at ? 'contacted ' + ago(l.last_contacted_at) : 'not contacted yet'}</div></td></tr>`).join('')}</tbody>`;
+      <div>${planBadge(l, true) || `<span class="muted">${l.last_contacted_at ? 'contacted ' + ago(l.last_contacted_at) : 'not contacted yet'}</span>`}</div></td></tr>`).join('')}</tbody>`;
   if (!r.rows.length) $('#l-tbl').innerHTML += `<tr><td colspan="8"><div class="empty">No leads match. <a href="#/find">Find leads</a> or <a href="#/import">import a list</a>.</div></td></tr>`;
   $$('#l-tbl th.sort').forEach(th => th.onclick = () => { const k = th.dataset.s; S.lq.dir = S.lq.sort === k && S.lq.dir === 'desc' ? 'asc' : 'desc'; S.lq.sort = k; loadLeads(); });
   $$('#l-tbl tbody tr').forEach(tr => tr.onclick = e => {
@@ -550,6 +557,117 @@ async function enrollModal(ids) {
     [{ label: 'Cancel' }, { label: 'Add to sequence', cls: 'pri', onClick: async bg => { const r = await api('/api/leads/bulk', { body: { ids, action: 'enroll', value: $('#en-seq', bg).value } }); toast(`${r.added} added, ${r.skipped} skipped`); S.sel.clear(); if ($('#l-tbl')) loadLeads(); } }]);
 }
 // ------------------------------------------------------------------ printable call sheets (PDF) for the sales team
+async function downloadSheet(qs) {
+  toast('Making the PDF…');
+  let r;
+  try { r = await fetch('/api/callsheet?' + qs); } catch (e) { toast('Could not reach LeadDesk. Is the app still running?', true); return false; }
+  const type = r.headers.get('content-type') || '';
+  if (type.includes('application/json')) { const j = await r.json(); toast(j.error || 'Could not make the call sheet', true); return false; }
+  if (type.includes('text/html')) { const w = window.open('', '_blank'); if (w) { w.document.write(await r.text()); w.document.close(); } toast('Press Ctrl+P and choose “Save as PDF”', true); return true; }
+  const blob = await r.blob(), a = document.createElement('a');
+  const name = ((r.headers.get('content-disposition') || '').match(/filename="?([^"]+)"?/) || [])[1] || 'call-sheet.pdf';
+  a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  const left = +(r.headers.get('x-left-out') || 0), nos = r.headers.get('x-sheets') || '';
+  toast(`Ready: ${r.headers.get('x-leads') || ''} leads${nos ? ` · sheet no. ${nos.split(',').join(', ')}` : ''}${left ? ` (${left} without a phone number left out)` : ''}`);
+  return true;
+}
+
+// =================================================================== CALL SHEETS (today's calls, results back in, call plan)
+const SHEET_RESULTS = [['int', 'Interested', '#1f7a3a'], ['sample', 'Wants sample / rates', '#1f7a3a'], ['cb', 'Call back', '#9a6400'],
+  ['na', 'No answer / busy', '#666'], ['ni', 'Not interested', '#b42318'], ['wn', 'Wrong number', '#b42318']];
+routes.sheets = async (id) => {
+  if (id) return sheetEntry(+id);
+  const m = $('#main');
+  const r = await api('/api/sheets');
+  let C = { fmt: 'standard', lang: 'en', callers: '', per: 30 };
+  try { C = Object.assign(C, JSON.parse(localStorage.getItem('ld.today') || '{}')); } catch (e) { }
+  const c = r.counts, p = r.plan;
+  m.innerHTML = `<div class="page-h"><h1>Call sheets</h1><span class="sub">Print today's calls for your team, then type the ticked results back in — LeadDesk plans every next call.</span></div>
+  <div class="grid g2">
+    <div class="card"><h3>Today's calls</h3>
+      <div class="stats-row">
+        <div><b style="color:${c.late ? 'var(--red)' : 'inherit'}">${fmtN(c.due)}</b><span>follow-ups due${c.late ? ` (${fmtN(c.late)} late)` : ''}</span></div>
+        <div><b>${fmtN(c.fresh)}</b><span>fresh leads not called yet</span></div>
+        <div><b>${fmtN(c.trying)}</b><span>being tried (no answer yet)</span></div></div>
+      <p class="small muted" style="margin:10px 0">A sheet has every follow-up that is due first, then fresh leads — best first, grouped by category. Each row shows which try it is.</p>
+      <div class="row" style="gap:10px;flex-wrap:wrap">
+        <label class="small">Callers <input type="text" id="t-callers" value="${esc(C.callers)}" placeholder="e.g. Amit, Rahul (optional)" style="width:220px"></label>
+        <label class="small">Leads per caller <input type="number" id="t-per" value="${C.per}" min="5" max="200" style="width:70px"></label></div>
+      <div class="row" style="gap:10px;margin-top:8px;flex-wrap:wrap">
+        <label class="small">Layout <select id="t-fmt">${[['standard', 'Standard'], ['detailed', 'Detailed'], ['minimal', 'Minimal']].map(([k, l]) => opt(k, l, C.fmt)).join('')}</select></label>
+        <label class="small">Language <select id="t-lang">${[['en', 'English'], ['hi', 'हिंदी'], ['both', 'English + हिंदी']].map(([k, l]) => opt(k, l, C.lang)).join('')}</select></label>
+        <span class="spacer"></span><button class="btn" id="t-prev">Preview</button><button class="btn pri" id="t-go">🖨 Print today's sheets</button></div>
+      <p class="small muted" style="margin:8px 0 0">Fresh leads follow your Leads page filters (e.g. only grade A + B, or one category). Leads that are Won, Lost, stopped or do-not-call are never included.</p>
+    </div>
+    <div class="card"><h3>The call plan <span class="small muted" style="font-weight:400">for leads that don't pick up</span></h3>
+      <div class="plan-steps">${r.schedule.map((d, i) => `<span><b>Try ${i + 1}</b>${esc(d.replace('later', '(later)'))}</span>`).join('')}
+        ${p.rest_days && p.after_rest ? `<span class="rest"><b>Rest</b>${p.rest_days} days</span><span><b>+${p.after_rest} tr${p.after_rest > 1 ? 'ies' : 'y'}</b>after rest</span>` : ''}<span class="stop"><b>Stop</b>leave the contact</span></div>
+      <p class="small muted" style="margin:10px 0 6px">Why: in a study of about 3.5 million leads, 93% of the leads that became customers were first reached by the 6th call — and only 7% after that. Talking to someone starts the count again. Tries move between 11 am and 4 pm; no Sundays.</p>
+      <p class="small" style="margin:6px 0">Right now: <b>${fmtN(c.resting)}</b> resting · <b>${fmtN(c.stopped)}</b> stopped (<a href="#/leads">see Leads</a>)</p>
+      <details class="adv"><summary>Change the plan</summary><div style="margin-top:8px">
+        <label class="small">Days between tries <input type="text" id="cp-gaps" value="${p.gaps.join(', ')}" style="width:160px"></label> <span class="small muted">0.5 = later the same day</span><br>
+        <label class="small">Rest after the last try <input type="number" id="cp-rest" value="${p.rest_days}" min="0" max="365" style="width:70px"> days</label>
+        <label class="small" style="margin-left:10px">then try <input type="number" id="cp-after" value="${p.after_rest}" min="0" max="5" style="width:55px"> more time(s)</label>
+        <div class="row" style="margin-top:8px"><button class="btn sm" id="cp-def">Back to the research plan</button><span class="spacer"></span><button class="btn sm pri" id="cp-save">Save plan</button></div></div></details>
+    </div>
+  </div>
+  <div class="card" style="margin-top:12px"><h3>Printed sheets <span class="small muted" style="font-weight:400">— when a sheet comes back, open it and tick the results</span></h3>
+    ${r.rows.length ? `<table class="tbl"><thead><tr><th>No.</th><th>Printed</th><th>Caller</th><th>Kind</th><th>Leads</th><th>Results</th><th></th></tr></thead><tbody>
+      ${r.rows.map(x => `<tr><td><b>${x.id}</b></td><td>${fmtDate(x.created_at)}</td><td>${esc(x.caller || '—')}</td><td class="small">${x.kind === 'today' ? "Today's calls" : 'From Leads page'} · ${esc(x.fmt)}</td><td>${x.n}</td>
+        <td>${x.entered_at ? `<span style="color:var(--green)">✓ entered ${ago(x.entered_at)}</span>` : '<span class="muted">not yet</span>'}</td>
+        <td style="text-align:right"><a class="btn sm ${x.entered_at ? '' : 'pri'}" href="#/sheets/${x.id}">${x.entered_at ? 'Open' : 'Enter results'}</a></td></tr>`).join('')}</tbody></table>`
+      : '<div class="empty">No sheets printed yet. Print today’s calls above, or use 🖨 Call sheets on the Leads page.</div>'}
+  </div>`;
+  const qs = () => {
+    C = { fmt: $('#t-fmt').value, lang: $('#t-lang').value, callers: $('#t-callers').value.trim(), per: Math.max(5, Math.min(200, +$('#t-per').value || 30)) };
+    try { localStorage.setItem('ld.today', JSON.stringify(C)); } catch (e) { }
+    return lqString({ page: '', per_page: '', ids: '' }) + `&today=1&per_caller=${C.per}&fmt=${C.fmt}&lang=${C.lang}&callers=${encodeURIComponent(C.callers)}`;
+  };
+  $('#t-prev').onclick = () => window.open('/api/callsheet?' + qs() + '&as=html', '_blank');
+  $('#t-go').onclick = async () => { if (await downloadSheet(qs())) routes.sheets(); };
+  const savePlan = async body => { await api('/api/callplan', { body }); toast('Call plan saved — it applies from the next call'); routes.sheets(); };
+  $('#cp-save').onclick = () => savePlan({ gaps: $('#cp-gaps').value.split(/[ ,;]+/).filter(Boolean).map(Number), rest_days: +$('#cp-rest').value, after_rest: +$('#cp-after').value });
+  $('#cp-def').onclick = () => savePlan({ gaps: [0.5, 1, 2, 3, 7], rest_days: 60, after_rest: 1 });
+};
+async function sheetEntry(id) {
+  const m = $('#main');
+  const r = await api(`/api/sheets/${id}`);
+  const sh = r.sheet;
+  const R = {};   // lead id -> {result, tries, followup_at, note}
+  m.innerHTML = `<div class="page-h"><h1>Sheet no. ${sh.id}</h1><span class="sub">${esc(sh.caller || 'No caller name')} · printed ${fmtDate(sh.created_at)} · ${r.rows.length} leads${sh.entered_at ? ` · <span style="color:var(--green)">results entered ${ago(sh.entered_at)}</span>` : ''}</span>
+    <div class="right"><a class="btn" href="#/sheets">← All sheets</a></div></div>
+    ${sh.entered_at ? '<div class="notice warn">Results for this sheet were already entered. Entering them again logs the calls a second time — only do this for rows you missed.</div>' : ''}
+    <div class="card"><p class="small muted" style="margin-top:0">Go down the paper sheet: tap what was ticked for each row (rows left empty are skipped — not called). For “Call back”, add the date they gave. If they called twice today, set Tries to 2.</p>
+    <table class="tbl entry"><thead><tr><th>#</th><th>Business</th><th>Result</th><th>Tries</th><th>Next call</th><th>Note</th></tr></thead><tbody>
+    ${r.rows.map(x => x.gone ? `<tr><td>${x.n}</td><td colspan="5" class="muted">${esc(x.name)}</td></tr>` : `<tr data-id="${x.id}"><td class="muted">${x.n}</td>
+      <td><b>${esc(x.name)}</b><div class="small muted">${esc(x.phone || '')} · ${esc(x.city || '')} · ${x.plan && x.plan.label ? esc(x.plan.label) : esc(x.stage || '')}</div></td>
+      <td><div class="res-pick">${SHEET_RESULTS.map(([k, l]) => `<button class="rp" data-r="${k}" title="${l}">${l}</button>`).join('')}</div></td>
+      <td><select class="e-tries" style="width:54px"><option>1</option><option>2</option><option>3</option></select></td>
+      <td><input type="date" class="e-fu" style="width:140px"></td>
+      <td><input type="text" class="e-note" placeholder="e.g. owner back Monday" style="width:100%"></td></tr>`).join('')}</tbody></table>
+    <div class="row" style="margin-top:12px"><span id="e-count" class="muted small"></span><span class="spacer"></span><button class="btn pri" id="e-save">Save results</button></div></div>`;
+  const count = () => { const n = Object.values(R).filter(x => x.result).length; $('#e-count').textContent = `${n} of ${r.rows.length} rows filled`; };
+  $$('tr[data-id]').forEach(tr => {
+    const id = +tr.dataset.id;
+    $$('.rp', tr).forEach(b => b.onclick = () => {
+      const on = !b.classList.contains('on');
+      $$('.rp', tr).forEach(x => x.classList.remove('on')); if (on) b.classList.add('on');
+      R[id] = Object.assign(R[id] || {}, { result: on ? b.dataset.r : null }); count();
+    });
+  });
+  count();
+  $('#e-save').onclick = async () => {
+    const results = $$('tr[data-id]').map(tr => {
+      const x = R[+tr.dataset.id]; if (!x || !x.result) return null;
+      const fu = $('.e-fu', tr).value;
+      return { lead_id: +tr.dataset.id, result: x.result, tries: +$('.e-tries', tr).value, note: $('.e-note', tr).value, followup_at: fu ? fu + ' 11:00:00' : '' };
+    }).filter(Boolean);
+    if (!results.length) { toast('Tap a result on at least one row', true); return; }
+    $('#e-save').disabled = true;
+    const j = await api(`/api/sheets/${id}/results`, { body: { results } });
+    toast(`Saved ${j.saved} result(s) — next calls are planned`); location.hash = '#/sheets';
+  };
+}
 function callSheetDialog(ids) {
   let C = { fmt: 'standard', lang: 'en', callers: '' };
   try { C = Object.assign(C, JSON.parse(localStorage.getItem('ld.callsheet') || '{}')); } catch (e) { }
@@ -577,19 +695,7 @@ function callSheetDialog(ids) {
   };
   const bg = modal('🖨 Call sheets for your sales team', body, [
     { label: 'Preview', onClick: () => { window.open('/api/callsheet?' + qs() + '&as=html', '_blank'); return false; } },
-    { label: '⇩ Download PDF', cls: 'pri', onClick: async () => {
-      toast('Making the PDF…');
-      let r;
-      try { r = await fetch('/api/callsheet?' + qs()); } catch (e) { toast('Could not reach LeadDesk. Is the app still running?', true); return false; }
-      const type = r.headers.get('content-type') || '';
-      if (type.includes('application/json')) { const j = await r.json(); toast(j.error || 'Could not make the call sheet', true); return false; }
-      if (type.includes('text/html')) { const w = window.open('', '_blank'); if (w) { w.document.write(await r.text()); w.document.close(); } toast('Press Ctrl+P and choose “Save as PDF”', true); return; }
-      const blob = await r.blob(), a = document.createElement('a');
-      const name = ((r.headers.get('content-disposition') || '').match(/filename="?([^"]+)"?/) || [])[1] || 'call-sheet.pdf';
-      a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
-      const left = +(r.headers.get('x-left-out') || 0);
-      toast(`Call sheet ready: ${r.headers.get('x-leads') || ''} leads${left ? ` (${left} without a phone number left out)` : ''}`);
-    } },
+    { label: '⇩ Download PDF', cls: 'pri', onClick: async () => (await downloadSheet(qs())) ? undefined : false },
   ]);
   $$('input[name=cs-fmt]', bg).forEach(i => i.onchange = () => $$('.cs-fmt', bg).forEach(l => l.classList.toggle('on', $('input', l).checked)));
   $$('#cs-lang [data-l]', bg).forEach(c => c.onclick = () => { C.lang = c.dataset.l; $$('#cs-lang .chip', bg).forEach(x => x.classList.toggle('on', x === c)); });
@@ -642,7 +748,7 @@ function renderLead(l) {
       <div class="row" style="margin-top:6px">${scoreBar(l)}<span class="badge">${esc(seg(l.segment))}</span>
         <select id="d-stage" style="padding:3px 8px">${stageOptions(l.stage)}</select>
         ${l.do_not_contact ? '<span class="badge" style="background:var(--redbg);color:var(--red)">Do not contact</span>' : ''}
-        <span class="spacer"></span><span class="small muted">${(l.sources || []).map(srcLabel).join(' + ')} · added ${ago(l.created_at)}</span></div>
+        ${planBadge(l)}<span class="spacer"></span><span class="small muted">${(l.sources || []).map(srcLabel).join(' + ')} · added ${ago(l.created_at)}</span></div>
       <div class="row" style="margin-top:10px">
         ${l.phone ? `<a class="btn pri" href="tel:${esc(l.phone)}">☏ Call ${esc(l.phone_display)}</a>` : ''}
         ${l.wa ? `<button class="btn wa" id="d-wa">💬 WhatsApp</button>` : ''}
@@ -856,7 +962,7 @@ async function callScreen() {
       <div class="row" style="margin:14px 0"><a class="bigphone" href="tel:${esc(l.phone)}">☏ ${esc(l.phone_display)}</a>${l.phone2 ? `<a href="tel:${esc(l.phone2)}" class="muted">alt: ${esc(l.phone2_display)}</a>` : ''}
         <span class="spacer"></span>${l.wa ? '<button class="btn wa" id="cm-wa">💬 WhatsApp <span class="kbd" style="background:#ffffff33;color:#fff;border:0">Alt+W</span></button>' : ''}${l.email ? '<button class="btn" id="cm-mail">✉ Email</button>' : ''}</div>
       ${l.contact_person ? `<div>👤 Ask for <b>${esc(l.contact_person)}</b>${l.designation ? ' (' + esc(l.designation) + ')' : ''}</div>` : '<div class="muted small">Ask for the owner / purchase manager and note their name below.</div>'}
-      ${l.last_contacted_at ? `<div class="small muted" style="margin-top:4px">Last contact ${ago(l.last_contacted_at)}${l.call_attempts ? ` · <b style="color:var(--amber)">${l.call_attempts} unanswered call(s) in a row</b> — try WhatsApp?` : ''}</div>` : ''}
+      ${l.last_contacted_at ? `<div class="small muted" style="margin-top:4px">Last contact ${ago(l.last_contacted_at)}${l.call_attempts ? ` · <b style="color:var(--amber)">${l.call_attempts} unanswered call(s) in a row</b> — try WhatsApp too?` : ''} · ${planBadge(l, true)}</div>` : ''}
       ${last.length ? `<div style="margin-top:10px">${last.map(a => `<div class="small"><b>${esc(a.type)}${a.outcome ? ' · ' + esc(a.outcome.replace('_', ' ')) : ''}</b> <span class="muted">${ago(a.created_at)}</span> ${esc((a.body || '').slice(0, 160))}</div>`).join('')}</div>` : ''}
     </div>
     <div class="card" style="margin-top:12px"><h3>Outcome</h3>

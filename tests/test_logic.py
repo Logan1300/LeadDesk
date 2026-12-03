@@ -33,13 +33,15 @@ def _log(lid, **body):
 
 def test_unanswered_streak_and_parking():
     lid = _lead("Streak Test Foods", phone="98111 00001")
-    for i in range(4):
+    for i in range(5):
         l = _log(lid, outcome="no_answer")
-    assert l["call_attempts"] == 4
-    l = _log(lid, outcome="no_answer")                    # 5th in a row → parked for 3 weeks, streak reset
-    assert l["call_attempts"] == 0
+    assert l["call_attempts"] == 5 and l["plan"]["label"].startswith("Try 6 of 6")
+    l = _log(lid, outcome="no_answer")                    # 6th in a row → rests (call plan), count starts again
+    assert l["call_attempts"] == 0 and l["plan_status"] == "resting"
     open_t = [t for t in l["tasks"] if not t["done"]]
-    assert len(open_t) == 1 and "5 unanswered" in open_t[0]["title"]
+    assert len(open_t) == 1 and "6 tries" in open_t[0]["title"]
+    l = _log(lid, outcome="no_answer")                    # the try after the rest is not answered either → stop
+    assert l["plan_status"] == "stopped" and not [t for t in l["tasks"] if not t["done"] and t["type"] == "call"]
     l = _log(lid, outcome="call_back")                    # answered → stays 0, one follow-up only
     assert l["call_attempts"] == 0 and sum(1 for t in l["tasks"] if not t["done"]) == 1
 

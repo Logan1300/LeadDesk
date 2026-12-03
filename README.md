@@ -136,6 +136,15 @@ gate for remote use, and protection of the laptop app against requests from othe
 **4.1:** phone access without a domain (free workers.dev address, set up in one go), and the local AI now detects your
 graphics card (e.g. GTX 1650), recommends a model that fits it and has a speed test.
 **4.2:** phone access with **no card** (no Zero Trust needed), and step-by-step Ollama setup below.
+**4.2.6: the call plan + Today's calls.** Research on ~3.5 million leads: 93% of leads that became customers
+were first reached by the 6th call attempt, and only 7% after that. So every lead that doesn't pick up follows a plan:
+try 1 Day 1 morning, try 2 Day 1 afternoon, then Day 2, Day 4, Day 7, Day 14 (moving between 11 am and 4 pm, no
+Sundays) → rest 60 days → one more try → stop ("leave this contact"). Talking to someone starts the count again.
+Every lead shows where it is ("Try 3 of 6 · due Thu", "Resting till…", "Stopped"). New **Call sheets** page: print
+**Today's calls** (follow-ups due + fresh leads, shared between callers, each row showing its try), every printed sheet
+gets a number, and **Enter results** lets you tick what came back on paper — the next calls are booked automatically.
+Change the plan on the same page.
+
 **4.2.5: printable call sheets for your sales team.** Leads → **🖨 Call sheets** (or tick leads → 🖨 Call sheet) makes a
 PDF to print and hand out: leads grouped by category, best first, with boxes to tick for 3 tries and the result (Interested,
 Wants sample / rates, Call back, No answer / busy, Not interested, Wrong number), the next call date and notes.
