@@ -136,6 +136,12 @@ gate for remote use, and protection of the laptop app against requests from othe
 **4.1:** phone access without a domain (free workers.dev address, set up in one go), and the local AI now detects your
 graphics card (e.g. GTX 1650), recommends a model that fits it and has a speed test.
 **4.2:** phone access with **no card** (no Zero Trust needed), and step-by-step Ollama setup below.
+**4.2.3:** fixes the phone's Leads screen ("Could not load" on the phone link) and the filter chips under the
+search bar. On the phone you can now type any number of results per search (5–200), tap **Pick all** on a buyer type,
+and switch on **Keep going until good leads run out**: the laptop searches every place you picked, biggest first,
+and stops by itself after 25 searches in a row bring no new A, B or C lead (a keyword that finds nothing good in its
+first 8 places is dropped).
+
 **4.2.2 (calmer phone app):** the phone app no longer zooms in and out, flickers or jumps: screens only redraw
 when something changed, saving keeps your place, and Find is now 3 simple steps (what to look for → where → Start) with
 the extra settings in one Options box. Data to the phone is compressed (Find loads about 7× less) and Find opens

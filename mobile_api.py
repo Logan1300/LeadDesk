@@ -11,7 +11,7 @@ from flask import Blueprint, Response, g, jsonify, redirect, request, send_from_
 from core import cloudflare, db, emailer, notifier, power, push, qr, remote
 from core.library import SEGMENTS
 
-VERSION = "4.2.2"
+VERSION = "4.2.3"
 MOBILE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "m")
 bp = Blueprint("mobile", __name__)
 H = {}  # helpers handed over by app.py: lead_view, lead_filter
@@ -240,7 +240,7 @@ def _clean_params(p):
     p = p or {}
     if not p.get("keywords") or not (p.get("places") or p.get("cities")):
         raise ValueError("Pick at least one keyword and one city")
-    return {k: p[k] for k in ("sources", "keywords", "places", "limit", "skip_recent_days", "enrich", "market", "crosscheck")
+    return {k: p[k] for k in ("sources", "keywords", "places", "limit", "skip_recent_days", "enrich", "market", "crosscheck", "until_dry")
             if k in p}
 
 

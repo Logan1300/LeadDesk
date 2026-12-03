@@ -16,6 +16,8 @@ class JobCtx:
     def __init__(self, job_id):
         self.id = job_id
         self.added_ids = []
+        self.new_ids = []      # only leads that were not in the list before
+        self.note = ""         # extra line for the finished message
         self.counts = {"found": 0, "added": 0, "merged": 0}
         self._last_flush = 0
 
@@ -55,6 +57,7 @@ class JobCtx:
         if how == "added":
             self.counts["added"] += 1
             self.added_ids.append(lid)
+            self.new_ids.append(lid)
         elif how == "merged":
             self.counts["merged"] += 1
             if lid not in self.added_ids:
@@ -143,10 +146,21 @@ def run_scrape(ctx, p):
     sources = [s for s in p.get("sources", []) if s in SOURCES]
     keywords = [k for k in p.get("keywords", []) if k.strip()]
     places = _places(p)
-    limit = int(p.get("limit", 40))
+    limit = max(5, min(200, int(p.get("limit") or 40)))
     skip_days = int(p.get("skip_recent_days", 30))
     combos = _ordered(sources, keywords, places)
     ctx.log(f"Plan: {len(sources)} source(s) × {len(keywords)} keyword(s) × {len(places)} place(s) = {len(combos)} searches")
+    # "Keep going until good leads run out": biggest places first (combos are already in that order);
+    # stop once `streak` searches in a row bring no new lead of a good grade, and drop a keyword that
+    # found nothing good in its first `kw_towns` places.
+    dry = p.get("until_dry") or None
+    if dry:
+        good = set(dry.get("grades") or ["A", "B", "C"])
+        max_streak = max(5, int(dry.get("streak") or 25))
+        kw_towns = max(3, int(dry.get("kw_towns") or 8))
+        streak, kw_stat, dropped = 0, {}, set()
+        ctx.log(f"Mode: keep going until good leads run out — stops after {max_streak} searches in a row with no new "
+                f"{'/'.join(sorted(good))} lead; a keyword with nothing good in {kw_towns} places is dropped")
     try:
         with Browser(ctx) as b:
             for i, (s, k, pl) in enumerate(combos, 1):
@@ -162,17 +176,39 @@ def run_scrape(ctx, p):
                     if done and done["ran_at"] > (datetime.now() - timedelta(days=skip_days)).strftime("%Y-%m-%d %H:%M:%S"):
                         ctx.log(f"↷ skip {SOURCES[s].label} “{k}” {c} (already searched on {done['ran_at'][:10]})")
                         continue
+                if dry and k in dropped:
+                    continue
                 ctx.log(f"→ {SOURCES[s].label}: “{k}” {('in ' + c) if c else ''}")
                 b.place = {"label": c, "city": pl["city"], "country": pl["country"], "state": pl.get("region") if pl["country"] == "India" else None}
                 before = ctx.counts["found"]
+                n0, failed = len(ctx.new_ids), False
                 try:
                     recs = SOURCES[s].search(b, k, c, limit) or []
                     for r in recs:
                         ctx.emit(_to_lead(r, s, k, *b.hint(c)) if "_source" not in r else r)
                 except Exception as e:
+                    failed = True
                     ctx.log(f"  ! error: {str(e).splitlines()[0][:200]}")
                 got = ctx.counts["found"] - before
                 ctx.log(f"  {got} result(s) · total added {ctx.counts['added']}, merged {ctx.counts['merged']}")
+                if dry and not failed:
+                    new = ctx.new_ids[n0:]
+                    g = sum(1 for r in db.q(f"SELECT grade FROM leads WHERE id IN ({','.join('?' * len(new))})", new)
+                            if r["grade"] in good) if new else 0
+                    streak = 0 if g else streak + 1
+                    st = kw_stat.setdefault(k, [0, 0]); st[0] += 1; st[1] += g
+                    ctx.log(f"  {g} new good lead(s) · {streak} search(es) in a row without one")
+                    if st[0] >= kw_towns and st[1] == 0 and k not in dropped:
+                        dropped.add(k)
+                        ctx.log(f"  ✂ dropping “{k}”: nothing good in {st[0]} places")
+                    if streak >= max_streak or len(dropped) == len(keywords):
+                        ctx.note = (f"good leads ran out ({streak} searches in a row found no new "
+                                    f"{'/'.join(sorted(good))} lead)") if streak >= max_streak else "every keyword stopped finding good leads"
+                        ctx.log("■ Stopping: " + ctx.note)
+                        if got:
+                            db.x("INSERT OR REPLACE INTO searches_done(source,keyword,city,ran_at,results) VALUES(?,?,?,?,?)",
+                                 (s, k, c, db.now(), got))
+                        break
                 if got:  # only remember searches that actually returned results (failed ones are retried next time)
                     db.x("INSERT OR REPLACE INTO searches_done(source,keyword,city,ran_at,results) VALUES(?,?,?,?,?)",
                          (s, k, c, db.now(), got))
@@ -295,7 +331,8 @@ def _job_loop():
                 RUNNERS[j["type"]](ctx, json.loads(j["params"] or "{}"))
                 if not ctx.cancelled():
                     db.update("jobs", j["id"], {"status": "done", "finished_at": db.now(),
-                                                "message": f"Done · {ctx.counts['added']} new, {ctx.counts['merged']} merged"})
+                                                "message": f"Done · {ctx.counts['added']} new, {ctx.counts['merged']} merged"
+                                                           + (f" · {ctx.note}" if ctx.note else "")})
             except Exception as e:
                 ctx.log("ERROR: " + str(e))
                 traceback.print_exc()

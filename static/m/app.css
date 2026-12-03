@@ -91,6 +91,7 @@ a.item { color: inherit; } a.item svg { color: var(--brand); }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chips.scroll { flex-wrap: nowrap; overflow-x: auto; margin: 0 -16px; padding: 2px 16px 6px; scrollbar-width: none; }
 .chips.scroll::-webkit-scrollbar { display: none; }
+.chips.scroll .chip { flex: none; max-width: none; }   /* sideways-scrolling rows: chips keep their full size */
 .chip { border: 1px solid var(--line2); background: var(--surface); border-radius: 999px; padding: 7px 13px; font-size: 14px; cursor: pointer; white-space: nowrap;
   display: inline-flex; align-items: center; gap: 6px; user-select: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .chip.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
@@ -263,3 +264,8 @@ details.fold[open] > summary::after { content: "–"; }
 .linkbtn[hidden] { display: none; }
 .badge.on { background: var(--ink); color: var(--bg); }
 #f-area { font-weight: 600; }
+/* slow connection: a thin moving bar under the status bar while a screen loads */
+body.loading::before { content: ""; position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 50;
+  background: linear-gradient(90deg, transparent, var(--brand), transparent); background-size: 50% 100%; background-repeat: no-repeat;
+  animation: ldbar 1s linear infinite; }
+@keyframes ldbar { from { background-position: -50% 0; } to { background-position: 150% 0; } }

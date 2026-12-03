@@ -252,19 +252,27 @@ async function route() {
   const backY = ['leads', 'agenda', 'jobs'].includes(name) ? (S.scrollMem[hash] || 0) : 0;
   const seq = S.routeSeq = (S.routeSeq || 0) + 1;
   main._html = null;
+  if (S.mainObs) S.mainObs.disconnect();
+  clearTimeout(S.loadT);
   if (!same) {
-    // keep the old screen (dimmed) for a moment instead of flashing a blank page
+    // Keep the old screen (dimmed) until the new one draws itself — never wipe a screen that is being built.
     main.classList.add('busy');
-    clearTimeout(S.loadT);
-    S.loadT = setTimeout(() => { if (S.routeSeq === seq && main.classList.contains('busy')) { main.innerHTML = '<div class="empty faint">Loading…</div>'; main.classList.remove('busy'); window.scrollTo(0, 0); } }, 450);
+    S.mainObs = new MutationObserver(() => { S.mainObs.disconnect(); main.classList.remove('busy'); window.scrollTo(0, backY); });
+    S.mainObs.observe(main, { childList: true });
+    // slow connection: a thin moving bar at the top shows it is working
+    S.loadT = setTimeout(() => { if (S.routeSeq === seq) document.body.classList.add('loading'); }, 300);
   }
   S.lastRoute = hash;
-  const done = () => { if (S.routeSeq !== seq) return; clearTimeout(S.loadT); main.classList.remove('busy'); window.scrollTo(0, same ? keepY : backY); };
+  const done = () => {
+    if (S.routeSeq !== seq) return;
+    clearTimeout(S.loadT); if (S.mainObs) S.mainObs.disconnect();
+    document.body.classList.remove('loading'); main.classList.remove('busy'); window.scrollTo(0, same ? keepY : backY);
+  };
   try { await fn(args, q); done(); }
   catch (e) {
     done();
     if (e instanceof NetErr && e.kind === 'unpaired') return;
-    $('#main').innerHTML = `<div class="empty"><b>Could not load this screen</b>${esc(netMsg(e.kind) || e.message)}<div style="margin-top:14px"><button class="btn" id="rt-retry">Try again</button></div></div>`;
+    $('#main').innerHTML = `<div class="empty"><b>Could not load this screen</b>${esc(e instanceof NetErr && e.kind !== 'app' ? netMsg(e.kind) : (e && e.message) || 'Something went wrong')}<div style="margin-top:14px"><button class="btn" id="rt-retry">Try again</button></div></div>`;
     $('#rt-retry').onclick = route;
   }
   renderBanner();
@@ -493,8 +501,8 @@ async function disablePush() {
 }
 
 // ================================================================== FIND (new search)
-const F = Object.assign({ market: 'india', keywords: [], places: [], extra: [], enrich: true, xIM: true, xJD: false, xMax: 40, limit: 40, skip: true, kwFilter: '' }, LS.get('find', {}));
-if (![20, 40, 80].includes(F.limit)) F.limit = F.limit > 60 ? 80 : F.limit < 30 ? 20 : 40;
+const F = Object.assign({ market: 'india', keywords: [], places: [], extra: [], enrich: true, xIM: true, xJD: false, xMax: 40, limit: 40, skip: true, kwFilter: '', dry: false }, LS.get('find', {}));
+const DRY = { grades: ['A', 'B', 'C'], streak: 25, kw_towns: 8 };   // "keep going until good leads run out"
 const saveF = () => LS.set('find', { ...F, kwFilter: '' });
 const placeKey = p => p.label + '|' + p.country;
 const toPlace = c => ({ label: c.name, city: c.city, country: c.country, region: c.region || '', tier: c.tier || 2 });
@@ -522,7 +530,9 @@ routes.find = async () => {
     <div class="pickline"><span id="cn" class="grow ell"></span><button class="linkbtn" id="c-view">See all</button><button class="linkbtn" id="c-clear">Clear</button></div>
     <input type="search" id="c-q" placeholder="Find a city or area, or type a new one" enterkeyhint="search">
     <div class="chips" id="c-list" style="margin-top:10px"></div>
-    <details class="fold card" id="f-optbox" style="margin-top:18px"><summary>${ic('filter', 'sm')} Options <span class="faint small ell" id="f-optsum" style="font-weight:400"></span></summary><div style="margin-top:6px" id="f-opts"></div></details>
+    <label class="switch card" id="f-drybox" style="margin-top:18px"><div class="grow"><b>Keep going until good leads run out</b>
+      <div class="small muted">Searches every place you picked, biggest first, and stops by itself after 25 searches in a row bring no new A, B or C lead. Pick a whole state for this.</div></div><input type="checkbox" id="f-dry" ${F.dry ? 'checked' : ''}></label>
+    <details class="fold card" id="f-optbox" style="margin-top:12px"><summary>${ic('filter', 'sm')} Options <span class="faint small ell" id="f-optsum" style="font-weight:400"></span></summary><div style="margin-top:6px" id="f-opts"></div></details>
     <div class="sticky-go"><div class="grow est" id="f-est"></div><button class="btn pri" id="f-go">${ic('play', 'sm')} Start</button></div>`;
 
   const inMarket = c => F.market === 'india' ? c.country === 'India' : c.country !== 'India';
@@ -557,6 +567,13 @@ routes.find = async () => {
     $('#kwn').innerHTML = F.keywords.length ? `<b>${F.keywords.length} picked:</b> ${esc(F.keywords.join(', '))}` : '<span class="faint">Nothing picked yet — open a buyer type below</span>';
     $('#kw-clear').hidden = !F.keywords.length;
   };
+  const groupBadge = det => {
+    if (!det) return;
+    const b = det.querySelector('.badge'), btn = det.querySelector('[data-gall]');
+    const all = det.querySelectorAll('[data-k]').length, sel = det.querySelectorAll('[data-k].on').length;
+    if (b) { b.textContent = (sel ? sel + ' / ' : '') + all; b.classList.toggle('on', !!sel); }
+    if (btn) { btn.textContent = sel === all ? 'Unpick all' : 'Pick all ' + all; btn.classList.toggle('pri', sel !== all); }
+  };
   const drawKw = () => {
     F.keywords = F.keywords.filter(k => { const row = o.keywords.find(x => x.keyword === k); return !row || kwOk(row); });
     kwCount();
@@ -569,7 +586,7 @@ routes.find = async () => {
     let html = Object.keys(groups).sort((a, b) => order.indexOf(a) - order.indexOf(b)).map(g => {
       const sel = groups[g].filter(k => F.keywords.includes(k.keyword)).length;
       return `<details class="kwgroup" data-g="${esc(g)}" ${q || openNow.has(g) ? 'open' : ''}><summary><span class="grow">${esc(segLabel(g))}</span><span class="badge ${sel ? 'on' : ''}">${sel ? sel + ' / ' : ''}${groups[g].length}</span></summary>
-        <div class="chips">${groups[g].map(k => `<span class="chip ${F.keywords.includes(k.keyword) ? 'on' : ''} ${k.last_run_at ? 'done' : ''}" data-k="${esc(k.keyword)}">${esc(k.keyword)}</span>`).join('')}</div></details>`;
+        <div class="chips"><button class="btn sm ${sel === groups[g].length ? '' : 'pri'}" data-gall="${esc(g)}">${sel === groups[g].length ? 'Unpick all' : 'Pick all ' + groups[g].length}</button>${groups[g].map(k => `<span class="chip ${F.keywords.includes(k.keyword) ? 'on' : ''} ${k.last_run_at ? 'done' : ''}" data-k="${esc(k.keyword)}">${esc(k.keyword)}</span>`).join('')}</div></details>`;
     }).join('');
     if (q && !o.keywords.some(k => k.keyword === q)) html = `<div class="kwgroup"><button class="btn sm pri" id="kw-add">${ic('plus', 'sm')} Add “${esc(q)}” as a new keyword</button></div>` + html;
     $('#kw-groups').innerHTML = html || '<div class="empty small">No keywords match.</div>';
@@ -577,9 +594,13 @@ routes.find = async () => {
       const k = c.dataset.k, on = !F.keywords.includes(k);
       F.keywords = on ? [...F.keywords, k] : F.keywords.filter(x => x !== k);
       c.classList.toggle('on', on); buzz(6);
-      const det = c.closest('details'), b = det && det.querySelector('.badge');
-      if (b) { const all = det.querySelectorAll('[data-k]').length, sel = det.querySelectorAll('[data-k].on').length; b.textContent = (sel ? sel + ' / ' : '') + all; b.classList.toggle('on', !!sel); }
+      groupBadge(c.closest('details'));
       kwCount(); est();
+    });
+    $$('#kw-groups [data-gall]').forEach(btn => btn.onclick = () => {
+      const det = btn.closest('details'), chips = [...det.querySelectorAll('[data-k]')], allOn = chips.every(c => c.classList.contains('on'));
+      chips.forEach(c => { const k = c.dataset.k; c.classList.toggle('on', !allOn); F.keywords = F.keywords.filter(x => x !== k); if (!allOn) F.keywords.push(k); });
+      buzz(); groupBadge(det); kwCount(); est();
     });
     if ($('#kw-add')) $('#kw-add').onclick = async () => {
       await api('/api/keywords', { body: { keywords: q, segment: 'other', priority: 1, market: F.market } });
@@ -662,8 +683,9 @@ routes.find = async () => {
   const drawOpts = () => {
     const extraAvail = F.market === 'india' ? [['indiamart', 'IndiaMART'], ['tradeindia', 'TradeIndia'], ['justdial', 'JustDial'], ['web', 'Web search']] : [['web', 'Web search']];
     F.extra = F.extra.filter(x => extraAvail.some(([k]) => k === x));
-    $('#f-opts').innerHTML = `<div class="field"><label class="f" for="o-limit">Results per search (more = slower)</label>
-      <div class="seg" id="o-limit">${[20, 40, 80].map(n => `<button data-n="${n}" class="${F.limit === n ? 'on' : ''}">${n}</button>`).join('')}</div></div>
+    $('#f-opts').innerHTML = `<div class="field"><label class="f" for="o-limit">Results per search — type any number from 5 to 200</label>
+      <input id="o-limit" type="number" inputmode="numeric" min="5" max="200" step="1" value="${F.limit}">
+      <div class="small muted" style="margin-top:4px">Google Maps rarely shows more than about 120 businesses for one search. More results = longer searches.</div></div>
       <div class="list" style="border:0">
       <label class="switch"><div class="grow">Visit their websites <div class="small muted">for emails, mobiles &amp; WhatsApp</div></div><input type="checkbox" id="o-enrich" ${F.enrich ? 'checked' : ''}></label>
       ${F.market === 'india' ? `<label class="switch"><div class="grow">Cross-check on IndiaMART <div class="small muted">GST, TrustSEAL, business type</div></div><input type="checkbox" id="o-xim" ${F.xIM ? 'checked' : ''}></label>
@@ -673,7 +695,8 @@ routes.find = async () => {
       <button class="btn block" id="f-save" style="margin-top:12px">${ic('clock', 'sm')} Save this search / run it on a schedule</button>`;
     const bindc = (id, k) => { if ($(id)) $(id).onchange = e => { F[k] = e.target.checked; est(); }; };
     bindc('#o-enrich', 'enrich'); bindc('#o-xim', 'xIM'); bindc('#o-xjd', 'xJD'); bindc('#o-skip', 'skip');
-    $$('#o-limit [data-n]').forEach(b => b.onclick = () => { F.limit = +b.dataset.n; $$('#o-limit button').forEach(x => x.classList.toggle('on', x === b)); est(); });
+    $('#o-limit').oninput = e => { const v = parseInt(e.target.value, 10); if (v >= 5 && v <= 200) { F.limit = v; est(); } };
+    $('#o-limit').onchange = e => { F.limit = Math.max(5, Math.min(200, parseInt(e.target.value, 10) || 40)); e.target.value = F.limit; est(); };
     $$('#f-opts [data-x]').forEach(c => c.onclick = () => { const k = c.dataset.x; F.extra = F.extra.includes(k) ? F.extra.filter(x => x !== k) : [...F.extra, k]; c.classList.toggle('on'); est(); });
     $('#f-save').onclick = () => { if (!F.keywords.length || !F.places.length) { toast('Pick keywords and places first', true); return; } presetSheet(null, o, buildParams()); };
   };
@@ -681,7 +704,8 @@ routes.find = async () => {
     const n = (1 + F.extra.length) * F.keywords.length * F.places.length;
     const mins = Math.round(n * (0.6 + F.limit / 60) * (F.enrich ? 1.6 : 1));
     const dur = mins < 60 ? Math.max(1, mins) + ' min' : mins < 1440 ? (mins / 60).toFixed(1) + ' hours' : (mins / 1440).toFixed(1) + ' days';
-    $('#f-est').innerHTML = n ? `<b>${n.toLocaleString('en-IN')}</b> search${n > 1 ? 'es' : ''} · about ${dur}${n > 60 ? '<div class="small" style="color:var(--amber)">Long run: you can stop it and Resume later</div>' : ''}` : (!F.keywords.length ? 'Step 1: pick what to look for' : 'Step 2: pick places');
+    $('#f-est').innerHTML = n ? (F.dry ? `Up to <b>${n.toLocaleString('en-IN')}</b> searches<div class="small" style="color:var(--green)">stops by itself when good leads run out</div>`
+      : `<b>${n.toLocaleString('en-IN')}</b> search${n > 1 ? 'es' : ''} · about ${dur}${n > 60 ? '<div class="small" style="color:var(--amber)">Long run: you can stop it and Resume later</div>' : ''}`) : (!F.keywords.length ? 'Step 1: pick what to look for' : 'Step 2: pick places');
     $('#f-go').disabled = !n;
     $('#f-optsum').textContent = [F.limit + ' results', F.enrich && 'websites', F.market === 'india' && F.xIM && 'IndiaMART', F.market === 'india' && F.xJD && 'JustDial', ...F.extra].filter(Boolean).join(' · ');
     saveF();
@@ -701,6 +725,11 @@ routes.find = async () => {
   $('#kw-clear').onclick = () => { F.keywords = []; drawKw(); est(); };
   $('#c-clear').onclick = () => { F.places = []; drawList(); est(); };
   $('#c-view').onclick = pickedSheet;
+  $('#f-dry').onchange = e => {
+    F.dry = e.target.checked;
+    if (F.dry && !F.places.length && (F.area || '').startsWith('s:')) { areaRows().forEach(c => F.places.push(toPlace(c))); drawList(); toast('All places in ' + F.area.slice(2) + ' picked'); }
+    est();
+  };
   $('#f-go').onclick = async () => {
     $('#f-go').disabled = true;
     try { const r = await api('/api/jobs', { body: { type: 'scrape', params: buildParams() } }); buzz(30); toast('Search sent to your laptop'); go('#/job/' + r.id); }
@@ -719,14 +748,14 @@ routes.find = async () => {
 function buildParams() {
   return {
     sources: ['google_maps', ...F.extra], keywords: [...F.keywords], places: [...F.places], limit: F.limit, skip_recent_days: F.skip ? 30 : 0,
-    enrich: F.enrich, market: F.market,
+    enrich: F.enrich, market: F.market, until_dry: F.dry ? DRY : null,
     crosscheck: F.market === 'india' && (F.xIM || F.xJD) ? { crosscheck_indiamart: F.xIM, crosscheck_justdial: F.xJD, crosscheck_max: F.xMax } : null,
   };
 }
 function loadParams(p) {
   F.market = p.market || ((p.places || [])[0]?.country && p.places[0].country !== 'India' ? 'global' : 'india');
   F.keywords = [...(p.keywords || [])]; F.places = (p.places || []).map(x => typeof x === 'string' ? { label: x, city: x, country: 'India' } : x);
-  F.extra = (p.sources || []).filter(s => s !== 'google_maps'); F.limit = !p.limit ? 40 : p.limit > 60 ? 80 : p.limit < 30 ? 20 : 40; F.enrich = p.enrich !== false; F.skip = (p.skip_recent_days ?? 30) > 0;
+  F.extra = (p.sources || []).filter(s => s !== 'google_maps'); F.limit = Math.max(5, Math.min(200, p.limit || 40)); F.dry = !!p.until_dry; F.enrich = p.enrich !== false; F.skip = (p.skip_recent_days ?? 30) > 0;
   if (p.crosscheck) { F.xIM = !!p.crosscheck.crosscheck_indiamart; F.xJD = !!p.crosscheck.crosscheck_justdial; F.xMax = p.crosscheck.crosscheck_max || 40; } else { F.xIM = F.xJD = false; }
   saveF();
 }
