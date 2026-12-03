@@ -136,6 +136,9 @@ gate for remote use, and protection of the laptop app against requests from othe
 **4.1:** phone access without a domain (free workers.dev address, set up in one go), and the local AI now detects your
 graphics card (e.g. GTX 1650), recommends a model that fits it and has a speed test.
 **4.2:** phone access with **no card** (no Zero Trust needed), and step-by-step Ollama setup below.
+**4.2.4:** **Keep going until good leads run out** is on the laptop's Find leads page too (next to Start search).
+Switching it on while a state is shown selects all its places. Results per search can be typed up to 200 on the laptop.
+
 **4.2.3:** fixes the phone's Leads screen ("Could not load" on the phone link) and the filter chips under the
 search bar. On the phone you can now type any number of results per search (5–200), tap **Pick all** on a buyer type,
 and switch on **Keep going until good leads run out**: the laptop searches every place you picked, biggest first,

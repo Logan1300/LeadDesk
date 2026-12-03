@@ -171,7 +171,8 @@ function dailyChart(days) {
 }
 
 // =================================================================== FIND LEADS
-const F = { market: 'india', country: 'United Kingdom', extra: new Set(), keywords: new Set(), places: new Map(), limit: 40, skip: true, enrich: true, xIM: true, xJD: false, xMax: 40, prio: '1', allCities: false, state: '' };
+const F = { market: 'india', country: 'United Kingdom', extra: new Set(), keywords: new Set(), places: new Map(), limit: 40, skip: true, enrich: true, xIM: true, xJD: false, xMax: 40, prio: '1', allCities: false, state: '', dry: false };
+const DRY = { grades: ['A', 'B', 'C'], streak: 25, kw_towns: 8 };   // "keep going until good leads run out"
 F.places.set('Delhi|India', { label: 'Delhi', city: 'Delhi', country: 'India', region: 'Delhi', tier: 1 });
 const SOURCE_NOTES = {
   indiamart: 'Searches IndiaMART directly — manufacturers, wholesalers & traders, many without Google listings',
@@ -213,13 +214,17 @@ routes.find = async () => {
         <div class="chips" id="f-city"></div>
         <div class="row" style="margin-top:8px"><input type="text" id="f-cityadd" placeholder="Missing a city or area? e.g. 'Kirti Nagar, Delhi' or 'Leicester'" style="flex:1"><button class="btn sm" id="f-cityaddb">+ Add &amp; select</button></div>
       </div>
-      <div class="card" style="margin-top:12px"><div class="row"><div id="f-est" class="muted"></div><span class="spacer"></span><button class="btn pri lg" id="f-go">▶ Start search</button></div>
+      <div class="card" style="margin-top:12px">
+        <label class="check" style="display:block;margin-bottom:12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px"><input type="checkbox" id="f-dry" ${F.dry ? 'checked' : ''}> <b>Keep going until good leads run out</b>
+          <div class="small muted" style="margin:4px 0 0 22px">Searches every city you picked, biggest first, and stops by itself after 25 searches in a row bring no new A, B or C lead.
+          A keyword that finds nothing good in its first 8 places is dropped. Best with a whole state and whole buyer types (“select all”).</div></label>
+        <div class="row"><div id="f-est" class="muted"></div><span class="spacer"></span><button class="btn pri lg" id="f-go">▶ Start search</button></div>
         <details class="adv" ${S.adv ? 'open' : ''}><summary>Options <span class="muted" style="font-weight:400" id="f-optsum"></span></summary><div style="margin-top:8px">
         <label class="check"><input type="checkbox" id="f-enrich" ${F.enrich ? 'checked' : ''}> Visit their websites for emails, mobiles &amp; WhatsApp</label><br>
         <div id="f-xbox" style="margin-top:6px"><label class="check"><input type="checkbox" id="f-xim" ${F.xIM ? 'checked' : ''}> Cross-check B2B leads on <b>IndiaMART</b> — adds GST, TrustSEAL, business type, IndiaMART rating</label><br>
         <label class="check"><input type="checkbox" id="f-xjd" ${F.xJD ? 'checked' : ''}> Cross-check on <b>JustDial</b> — a second rating &amp; review count for local businesses</label>
         <div class="row small muted" style="margin:4px 0 0 22px">Check at most <input type="number" id="f-xmax" value="${F.xMax}" min="0" max="500" style="width:70px"> best leads per run (by score)</div></div>
-        <div class="row" style="margin-top:8px"><label>Max results per search <input type="number" id="f-limit" value="${F.limit}" min="5" max="120" style="width:80px"></label>
+        <div class="row" style="margin-top:8px"><label>Max results per search <input type="number" id="f-limit" value="${F.limit}" min="5" max="200" style="width:80px"> <span class="small muted">(5–200; Google Maps rarely shows more than ~120)</span></label>
         <label class="check"><input type="checkbox" id="f-skip" ${F.skip ? 'checked' : ''}> skip searches done in the last 30 days</label></div></div></details>
       </div>
     </div>
@@ -340,7 +345,8 @@ routes.find = async () => {
     $('#kwcount').textContent = F.keywords.size + ' selected'; $('#citycount').textContent = F.places.size + ' selected';
     const optBits = [$('#f-enrich').checked ? 'websites ✓' : 'no website visits', F.market === 'india' && $('#f-xim').checked ? 'IndiaMART cross-check ✓' : '', `${lim} per search`, $('#f-skip').checked ? 'skip repeats' : ''].filter(Boolean);
     $('#f-optsum').textContent = '· ' + optBits.join(' · ');
-    $('#f-est').innerHTML = n && F.places.size ? `<b>${fmtN(n)}</b> searches · roughly ${dur}`
+    $('#f-est').innerHTML = n && F.places.size && F.dry ? `Up to <b>${fmtN(n)}</b> searches — <span style="color:var(--green)">stops by itself when good leads run out</span>`
+      : n && F.places.size ? `<b>${fmtN(n)}</b> searches · roughly ${dur}`
       + (n > 300 ? `<div class="small" style="color:var(--amber);margin-top:4px">Big run: biggest cities go first with every keyword, then smaller towns. Stop whenever you like and press <b>Resume</b> later — finished searches are skipped.</div>`
         : n > 60 ? ' <span style="color:var(--amber)">— a long run; it can be stopped and resumed</span>' : '') : 'Pick at least one keyword and one city';
   };
@@ -371,12 +377,20 @@ routes.find = async () => {
     $('#f-cityadd').value = ''; renderCity(); est(); toast(`“${v}” saved to your cities`);
   };
   $('#f-limit').oninput = est; ['#f-enrich', '#f-xim', '#f-xjd', '#f-skip'].forEach(id => $(id).onchange = est);
+  $('#f-dry').onchange = e => {
+    F.dry = e.target.checked;
+    if (F.dry && F.market === 'india' && F.state) {
+      const rows = stateRows(F.state);
+      if (!rows.some(c => F.places.has(placeKey({ city: c.name, country: c.country })))) { rows.forEach(addPlace); renderCity(); toast(`All ${rows.length} places in ${F.state} selected`); }
+    }
+    est();
+  };
   $('#f-go').onclick = async () => {
-    F.limit = +$('#f-limit').value; F.skip = $('#f-skip').checked; F.enrich = $('#f-enrich').checked;
+    F.limit = Math.max(5, Math.min(200, +$('#f-limit').value || 40)); $('#f-limit').value = F.limit; F.skip = $('#f-skip').checked; F.enrich = $('#f-enrich').checked;
     F.xIM = $('#f-xim').checked; F.xJD = $('#f-xjd').checked; F.xMax = +$('#f-xmax').value;
     const params = {
       sources: ['google_maps', ...F.extra], keywords: [...F.keywords], places: [...F.places.values()], limit: F.limit,
-      skip_recent_days: F.skip ? 30 : 0, enrich: F.enrich, market: F.market,
+      skip_recent_days: F.skip ? 30 : 0, enrich: F.enrich, market: F.market, until_dry: F.dry ? DRY : null,
       crosscheck: F.market === 'india' && (F.xIM || F.xJD) ? { crosscheck_indiamart: F.xIM, crosscheck_justdial: F.xJD, crosscheck_max: F.xMax } : null,
     };
     const r = await api('/api/jobs', { body: { type: 'scrape', params } });

@@ -727,7 +727,10 @@ routes.find = async () => {
   $('#c-view').onclick = pickedSheet;
   $('#f-dry').onchange = e => {
     F.dry = e.target.checked;
-    if (F.dry && !F.places.length && (F.area || '').startsWith('s:')) { areaRows().forEach(c => F.places.push(toPlace(c))); drawList(); toast('All places in ' + F.area.slice(2) + ' picked'); }
+    if (F.dry && (F.area || '').startsWith('s:')) {
+      const rows = areaRows();
+      if (!rows.some(picked)) { rows.forEach(c => F.places.push(toPlace(c))); drawList(); toast(`All ${rows.length} places in ${F.area.slice(2)} picked`); }
+    }
     est();
   };
   $('#f-go').onclick = async () => {
