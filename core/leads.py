@@ -341,3 +341,5 @@ def delete_leads(ids):
         for t in ("activities", "tasks", "enrollments", "lead_jobs", "seen_places"):
             db.x(f"DELETE FROM {t} WHERE lead_id=?", (i,))
         db.x("DELETE FROM leads WHERE id=?", (i,))
+    if ids and not db.q("SELECT 1 FROM leads LIMIT 1", one=True):
+        db.x("DELETE FROM searches_done")   # list emptied: a fresh start may search everything again

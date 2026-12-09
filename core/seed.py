@@ -49,6 +49,8 @@ def seed():
         seed_v3()
     if (db.get_setting("seed_version") or 0) < 4:
         seed_v4()
+    if not db.q("SELECT 1 FROM leads LIMIT 1", one=True):
+        db.x("DELETE FROM searches_done")   # no leads: nothing counts as "already searched"
     # settings added in later versions
     sc = db.get_setting("scraper", {}) or {}
     for k, v in DEFAULT_SCRAPER.items():

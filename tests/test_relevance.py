@@ -77,3 +77,10 @@ def test_sessions_and_known_places():
     row = next(x for x in s["rows"] if x["id"] == jid)
     assert row["new"] == 1
     assert next(x for x in s["rows"] if x["id"] == jid2)["again"] == 1
+
+
+def test_emptying_the_list_forgets_searches_done():
+    db.x("INSERT OR REPLACE INTO searches_done(source, keyword, city, ran_at) VALUES('google_maps','x','Delhi',?)", (db.now(),))
+    ids = [r["id"] for r in db.q("SELECT id FROM leads")]
+    leads.delete_leads(ids)
+    assert not db.q("SELECT 1 FROM searches_done LIMIT 1", one=True)
