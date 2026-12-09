@@ -41,7 +41,8 @@ def test_reputation_order():
 
 
 def test_classify():
-    assert classify("Tiny Spice Shop", "Indian grocery store") == "ethnic_grocery"
+    assert classify("Tiny Spice Shop", "Indian grocery store", country="UK") == "ethnic_grocery"
+    assert classify("Sharma Kirana", "Indian grocery store", country="India") == "grocery_retail"
     assert classify("Al Adil Foodstuff Trading LLC", "Wholesaler") == "food_importer"
     assert classify("BAPS Shri Swaminarayan Mandir", "Hindu temple") == "temple_kitchen"
     assert classify("Kumar Hing Bhandar", "Spice store") == "hing_trade"

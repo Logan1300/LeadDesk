@@ -38,6 +38,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .card h3{margin:0 0 10px;font-size:14px;font-weight:650}
 .card h3 small{color:var(--ink3);font-weight:400;margin-left:6px}
 .grid{display:grid;gap:14px}
+.grid>*{min-width:0}  /* long tables and text stay inside their column instead of pushing the page wider */
 .g2{grid-template-columns:1fr 1fr} .g3{grid-template-columns:repeat(3,1fr)} .g4{grid-template-columns:repeat(4,1fr)}
 .g-side{grid-template-columns:minmax(0,1fr) 380px}
 @media (max-width:1200px){.g4{grid-template-columns:repeat(2,1fr)} .g-side{grid-template-columns:1fr}}

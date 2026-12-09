@@ -23,6 +23,8 @@ SEGMENTS = {
     "temple_kitchen":    {"label": "Temples & community kitchens",       "weight": 16},
     "restaurant":        {"label": "Restaurants & cloud kitchens",       "weight": 14},
     "sweets":            {"label": "Sweet shops & halwai",               "weight": 12},
+    "grocery_retail":    {"label": "Grocery & kirana shops",             "weight": 14},
+    "grain_mill":        {"label": "Flour, rice & oil mills (atta chakki)", "weight": 6},
     "other":             {"label": "Other / unclassified",               "weight": 5},
 }
 
@@ -240,6 +242,8 @@ HOOKS = {
     "retail_chain": "We can supply hing for your private-label range in consumer packs, with our own import and processing behind it.",
     "restaurant": "Dishes like dal, sambar, kadhi and chaat depend on good hing, and a stronger grade gives your chefs the same flavour with a smaller pinch.",
     "sweets": "Your namkeen and savoury counter depends on good hing for that signature aroma, and we supply it fresh and strong.",
+    "grocery_retail": "Hing is a steady seller on any kirana shelf, and buying direct from the importer gives you a better margin than the usual distributor packs.",
+    "grain_mill": "Many chakkis also grind masala for customers; if you do, we supply strong, pure hing direct from the importer.",
     "other": "We are a family business that imports and processes hing, and we supply it directly to businesses across India.",
 }
 

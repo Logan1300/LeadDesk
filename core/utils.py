@@ -414,6 +414,18 @@ def find_country(text):
     return _country_lookup[m.group(1).lower()] if m else None
 
 
+def is_place_name(name):
+    """True when a 'business' is really a town or state (Google answers some searches with the town's own page)."""
+    n = re.sub(r"[^a-z ]", "", (name or "").lower()).strip()
+    n = re.sub(r"\s+(city|district|india)$", "", n)
+    return bool(n) and (n in _city_lookup or n in {s.lower() for s in INDIAN_STATES})
+
+
+def city_states(city):
+    """States a city name exists in (empty set when unknown)."""
+    return _city_states.get(city) or set()
+
+
 def city_country(city):
     return _city_country.get(city)
 
@@ -428,6 +440,53 @@ def find_state(text, city=None):
     if city and city in _city_state:
         return _city_state[city]
     return None
+
+
+# First three digits of an Indian PIN code -> state. Ranges that cross a state border are left out (None).
+_PIN3 = [((110, 110), "Delhi"), ((121, 136), "Haryana"), ((140, 159), "Punjab"), ((160, 160), "Chandigarh"),
+         ((171, 177), "Himachal Pradesh"), ((180, 193), "Jammu and Kashmir"), ((194, 194), "Ladakh"),
+         ((201, 243), "Uttar Pradesh"), ((245, 245), "Uttar Pradesh"), ((246, 246), "Uttarakhand"),
+         ((248, 249), "Uttarakhand"), ((250, 261), "Uttar Pradesh"), ((263, 263), "Uttarakhand"),
+         ((270, 285), "Uttar Pradesh"), ((301, 345), "Rajasthan"), ((360, 395), "Gujarat"), ((403, 403), "Goa"),
+         ((400, 402), "Maharashtra"), ((404, 445), "Maharashtra"), ((450, 488), "Madhya Pradesh"),
+         ((490, 497), "Chhattisgarh"), ((500, 509), "Telangana"), ((515, 535), "Andhra Pradesh"),
+         ((560, 591), "Karnataka"), ((600, 604), "Tamil Nadu"), ((606, 643), "Tamil Nadu"), ((670, 695), "Kerala"),
+         ((700, 736), "West Bengal"), ((737, 737), "Sikkim"), ((741, 743), "West Bengal"),
+         ((744, 744), "Andaman and Nicobar Islands"), ((751, 770), "Odisha"), ((781, 788), "Assam"),
+         ((790, 792), "Arunachal Pradesh"), ((793, 794), "Meghalaya"), ((795, 795), "Manipur"), ((796, 796), "Mizoram"),
+         ((797, 798), "Nagaland"), ((799, 799), "Tripura"), ((800, 813), "Bihar"), ((814, 835), "Jharkhand"),
+         ((841, 855), "Bihar")]
+
+
+def pin_state(pin):
+    """State of an Indian PIN code, or None when unknown / on a state border range."""
+    try:
+        n = int(str(pin).strip()[:3])
+    except Exception:
+        return None
+    for (lo, hi), st in _PIN3:
+        if lo <= n <= hi:
+            return st
+    return None
+
+
+def locate(address, city=None):
+    """(state, city) where an Indian address really is. The PIN code is trusted first (an address like
+    'Old Delhi Road, Gurugram 122001' names Delhi but is in Haryana), then a state named in the address,
+    then the state of the city named in the address."""
+    addr = address or ""
+    pin = find_pincode(addr)
+    st = pin_state(pin) if pin else None
+    c = find_city(addr)
+    if not st:
+        st = find_state(addr)
+    if not st and c:
+        st = find_state_of(c, addr)
+    if c and st and st not in (_city_states.get(c) or {st}):
+        c = None          # the city named belongs to another state: don't trust it
+    if not st and city:
+        st = find_state_of(city)
+    return st, c
 
 
 def find_pincode(text):

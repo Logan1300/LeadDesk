@@ -47,6 +47,8 @@ REASON = {
     "temple_kitchen": ("Pure, strong hing for bhog and langar", "भोग और लंगर के लिए शुद्ध, तेज़ हींग"),
     "restaurant": ("Stronger hing for dal, sambar, kadhi — a smaller pinch", "दाल, सांभर, कढ़ी के लिए तेज़ हींग — कम मात्रा"),
     "sweets": ("Fresh strong hing for your namkeen counter", "आपके नमकीन काउंटर के लिए ताज़ी तेज़ हींग"),
+    "grocery_retail": ("Better margin: hing direct from the importer", "बेहतर मार्जिन: इम्पोर्टर से सीधी हींग"),
+    "grain_mill": ("Pure hing if you also grind masala", "अगर आप मसाला भी पीसते हैं तो शुद्ध हींग"),
     "other": ("Hing direct from the importer", "इम्पोर्टर से सीधे हींग"),
 }
 

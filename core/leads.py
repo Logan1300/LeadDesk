@@ -4,46 +4,102 @@ import json
 import re
 
 from . import db, relevance, scoring
-from .library import SEGMENT_RULES
-from .utils import (FREE_MAIL, canonical_country, city_country, clean, find_country, company_website, domain_of, extract_emails, find_city, find_gstin,
+from .utils import (FREE_MAIL, canonical_country, city_country, city_states, clean, locate, find_country, company_website, domain_of, extract_emails, find_city, find_gstin,
                     find_pincode, find_state, name_key, normalize_phone, phone_key, rank_emails, valid_email)
 
 STAGES = ["New", "Contacted", "Follow-up", "Interested", "Sample Sent", "Negotiation", "Won", "Lost"]
 IN_CONVERSATION = ("Interested", "Sample Sent", "Negotiation", "Won", "Lost")
-_RULES = [(seg, re.compile(p, re.I)) for seg, p in SEGMENT_RULES]
 
 
-# a segment detected from the business NAME that is specific enough to beat the listing category
-_SPECIFIC = {"hing_trade", "temple_kitchen", "food_importer", "ayurveda_pharma", "namkeen_snacks", "pickle_papad",
-             "institutional", "caterer"}
+# ------------------------------------------------------------------ business type (segment)
+# Decided from what the business IS: its Google / directory category first, then its name. The keyword we searched
+# is used only when the category says nothing ("Manufacturer", "Wholesaler", none) and the name says nothing either.
+_C = lambda p: re.compile(p, re.I)
+CATEGORY_SEGMENTS = [
+    (_C(r"\b(hing|heeng|asafoet\w*)\b"), "hing_trade"),
+    (_C(r"snack bar"), "restaurant"),
+    (_C(r"namkeen|farsan|bhujia|snacks?\b|chips|wafers"), "namkeen_snacks"),
+    (_C(r"pickle|achar|papad|chutney"), "pickle_papad"),
+    (_C(r"spices? (wholesal|distribut|supplier|trader|dealer|market|exporter|importer)|spice (store|shop)"), "spice_wholesaler"),
+    (_C(r"spice|masala|seasoning|condiment"), "spice_manufacturer"),
+    (_C(r"wholesale grocer|grocery wholesal|fmcg goods wholesal|cash and carry|wholesale food|dry ?fruit|"
+        r"food (products? )?(supplier|distributor|wholesal|broker)|kirana wholesal|provision wholesal"), "spice_wholesaler"),
+    (_C(r"food manufactur|food process|food producer|frozen food manufact|fmcg manufact|ready to eat|food & beverage manufact"), "food_processing"),
+    (_C(r"import|export"), "exporter_importer"),
+    (_C(r"cater|tiffin|banquet|meal delivery|wedding buffet|personal chef"), "caterer"),
+    (_C(r"canteen|cafeteria|food service|commercial kitchen|soup kitchen|\bmess\b"), "institutional"),
+    (_C(r"\b(hotel|resort|lodge|guest ?house|motel)\b"), "hotel_chain"),
+    (_C(r"sweet|mithai|halwai|confection|bakery|dessert"), "sweets"),
+    (_C(r"restaurant|dhaba|food court|panipuri|chaat|thali|eatery|takeaway|takeout|\bcafe|café|diner|bhojan"), "restaurant"),
+    (_C(r"temple|gurudwara|gurdwara|ashram|mandir|religious"), "temple_kitchen"),
+    (_C(r"ayurved|herbal|unani|pharma|medicine"), "ayurveda_pharma"),
+    (_C(r"supermarket|hypermarket|department(al)? store|retail chain"), "retail_chain"),
+    (_C(r"grocer|grocery|general store|kirana|provision|organic (food )?(store|shop)|health food|gourmet|\bmart\b"), "grocery_retail"),
+    (_C(r"flour|rice mill|oil mill|chakki|grain|\bmill\b|dal mill|pulses"), "grain_mill"),
+]
+NAME_SEGMENTS = [
+    (_C(r"\b(hing|heeng|hingu|asafoet\w*)\b"), "hing_trade"),
+    (_C(r"chakki|chaki\b|pisai|pissai|peesai|pisaai|peesing|pisai kend|grinding (centre|center|shop)"), "grain_mill"),
+    (_C(r"namkeen|bhujia|farsan|snacks|khakh?ra|\bsev\b|mathri|chips|wafers|gathiya|chakli|murukku"), "namkeen_snacks"),
+    (_C(r"pickle|achaa?r|papad|chutney|mangodi"), "pickle_papad"),
+    (_C(r"(masala|masale|spices?|mirch)\b.*\b(traders?|trading|wholesal\w*|distribut\w*|agenc(y|ies)|store|bhandar|"
+        r"kirana|shop|dealers?|stockists?|merchants?|suppliers?)\b"), "spice_wholesaler"),
+    (_C(r"masala|masale|spices?|mirch|seasoning|condiment|grinding"), "spice_manufacturer"),
+    (_C(r"cater|tiffin|banquet"), "caterer"),
+    (_C(r"canteen|central kitchen|food service|\bmess\b"), "institutional"),
+    (_C(r"\bhotel|resort"), "hotel_chain"),
+    (_C(r"sweets|mithai|halwai|mishth?an|misthan|bakery|bakers"), "sweets"),
+    (_C(r"restaurant|dhaba|bhojnalaya|bhojanalaya|thali|udupi|dosa|chaat|rasoi|eatery|\bcafe"), "restaurant"),
+    (_C(r"temple|mandir|gurudwara|gurdwara|iskcon|ashram|langar"), "temple_kitchen"),
+    (_C(r"ayurved|churna|chooran|herbal|aushadh|pharma|unani"), "ayurveda_pharma"),
+    (_C(r"\b(atta|chakki|flour|rice mill|oil mill|dal mill)\b"), "grain_mill"),
+    (_C(r"kirana|grocery|grocers|provision|general store|departmental|super ?market|\bmart\b"), "grocery_retail"),
+    (_C(r"foodstuff|food ?distribut|ethnic food|indian food (distribut|wholesal)|food ?trading"), "food_importer"),
+    (_C(r"dry ?fruits?|fmcg|wholesal|distribut|c ?& ?f agent|super stockist|\btraders?\b|\btrading\b"), "spice_wholesaler"),
+    (_C(r"export|import|overseas"), "exporter_importer"),
+    (_C(r"\bfoods?\b|food products|food industr"), "food_processing"),
+]
+# a maker named in the business name beats a general food / trade / mill category
+_MAKERS = {"hing_trade", "spice_manufacturer", "namkeen_snacks", "pickle_papad"}
+_MAKER_WORDS = _C(r"udyog|industr|mills?\b|grinding|manufactur|products|factory|pvt|private|\bltd|limited|foods?\b")
+_BROAD = {"food_processing", "spice_wholesaler", "grocery_retail", "grain_mill", "retail_chain", "exporter_importer"}
 
 
-def _first(text):
-    for seg, rx in _RULES:
+def _match(rules, text):
+    for rx, seg in rules:
         if text and rx.search(text):
             return seg
     return None
 
 
-def classify(name="", category="", description="", keyword="", keyword_segment=None):
-    """Rule-based segment detection. The listing category (e.g. Google's "Indian grocery store") is trusted most,
-    unless the name says something more specific ("... Foodstuff Trading", "... Namkeen"); then the search
-    keyword's segment; then the description."""
-    by_cat, by_name = _first(category), _first(name)
-    if by_cat == "spice_wholesaler" and not re.search(r"grocer|kirana|fmcg|dry ?fruit|spice|masala|food|provision",
-                                                      category or "", re.I):
-        by_cat = None      # "Cement Supplier", "Tent House Supplier": the word supplier says nothing about food
-    if category and relevance.judge(name, category)[0] == "not":
-        return by_name if by_name in _SPECIFIC else "other"
-    if by_name in _SPECIFIC and by_name != by_cat:
-        return by_name
+def classify(name="", category="", description="", keyword="", keyword_segment=None, country=None):
+    """Business type from what the business is (category, then name); the search keyword only as a last resort."""
+    seg = _classify(name, category, description, keyword_segment)
+    if country and country != "India":
+        seg = {"grocery_retail": "ethnic_grocery", "spice_wholesaler": "food_importer",
+               "exporter_importer": "food_importer"}.get(seg, seg)
+    return seg
+
+
+def _classify(name, category, description, keyword_segment):
+    category = (category or "").strip()
+    by_cat, by_name = _match(CATEGORY_SEGMENTS, category), _match(NAME_SEGMENTS, name)
     if by_cat:
+        if by_name in _MAKERS and by_cat in _BROAD:
+            # "Royal Spices" listed as a Spices Wholesaler is a wholesaler; "Gupta Masala Udyog" listed as one makes masala
+            if not (by_cat == "spice_wholesaler" and by_name == "spice_manufacturer" and not _MAKER_WORDS.search(name)):
+                return by_name
+        if by_cat == "spice_manufacturer" and by_name == "spice_wholesaler":
+            return by_name
         return by_cat
+    general = not category or bool(relevance.GENERAL_TRADE.match(category)) or \
+        bool(re.fullmatch(r"(store|market|shop|corporate office|business|suppliers?)", category, re.I))
     if by_name:
         return by_name
-    if keyword_segment:
-        return keyword_segment
-    return _first(f"{description} {keyword}") or "other"
+    if not general or relevance.judge(name, category)[0] == "not":
+        return "other"          # a shopping mall or a training centre is not a "spice manufacturer"
+    by_desc = _match(NAME_SEGMENTS, description or "")
+    return by_desc or keyword_segment or "other"
 
 
 def keyword_segment(keyword):
@@ -115,6 +171,15 @@ def prepare(d, source=None):
     else:
         out["city"] = find_city(out["city"]) or out["city"]
     if country == "India":
+        # where the business really is, from its own address (PIN code first) — not the city we searched in
+        st, acity = locate(addr) if addr else (None, None)
+        if st:
+            hinted_wrong = bool(out.get("state")) and out["state"] != st
+            cs = city_states(out["city"]) if out.get("city") else set()
+            if hinted_wrong or (cs and st not in cs):
+                out["city"] = acity        # the search's city/state hint was wrong for this business
+            out["state"] = st
+            out["city"] = out.get("city") or acity
         if not out.get("state"):
             out["state"] = find_state(addr, out.get("city"))
         out["pincode"] = d.get("pincode") or find_pincode(addr)
@@ -156,7 +221,7 @@ def prepare(d, source=None):
     seg = d.get("segment")
     if not seg:
         seg = classify(out.get("name", ""), out.get("category", ""), out.get("description", ""),
-                       out.get("search_keyword", ""), keyword_segment(out.get("search_keyword")))
+                       out.get("search_keyword", ""), keyword_segment(out.get("search_keyword")), country)
     if country != "India" and seg in ("spice_wholesaler", "exporter_importer"):
         seg = "food_importer"  # abroad, spice wholesalers / traders are the importers & distributors we want
     out["segment"] = seg

@@ -8,6 +8,7 @@ import traceback
 from datetime import datetime, timedelta
 
 from . import db, emailer, leads, scoring
+from .utils import canonical_country, find_country, is_place_name, locate
 
 _lock = threading.Lock()
 _started = False
@@ -20,6 +21,8 @@ class JobCtx:
         self.new_ids = []      # only leads that were not in the list before
         self.note = ""         # extra line for the finished message
         self.counts = {"found": 0, "added": 0, "merged": 0}
+        self.area = None       # {"states": {...}, "countries": {...}}: keep only businesses located there
+        self.outside = []      # businesses dropped because they are outside the chosen area
         self._last_flush = 0
 
     def log(self, msg):
@@ -39,6 +42,20 @@ class JobCtx:
             return
         db.update("jobs", self.id, d)
 
+    def outside_area(self, raw):
+        """The place a business is in, when that is outside the states / countries this search was asked for."""
+        if not self.area:
+            return None
+        addr = raw.get("address") or ""
+        country = canonical_country(raw.get("country")) or find_country(addr) or "India"
+        if country not in self.area["countries"]:
+            return country
+        if country == "India" and self.area["states"]:
+            st, city = locate(addr)
+            if st and st not in self.area["states"]:
+                return f"{city}, {st}" if city else st
+        return None
+
     def known_place(self, url, max_age_days=120):
         """Lead id if this Google Maps place is already in the list (seen in the last max_age_days), else None."""
         key = place_key(url)
@@ -53,6 +70,10 @@ class JobCtx:
 
     def found_again(self, lead_id):
         """A place we skipped because it is already in the list: count it and tie it to this search session."""
+        if self.area and self.area["states"]:
+            r = db.q("SELECT state, country FROM leads WHERE id=?", (lead_id,), one=True)
+            if r and (r["country"] or "India") == "India" and r["state"] and r["state"] not in self.area["states"]:
+                return             # already in your list, but outside this search's area: not part of it
         self.counts["found"] += 1
         self.counts["merged"] += 1
         db.x("INSERT OR IGNORE INTO lead_jobs(lead_id, job_id, how, at) VALUES(?,?,?,?)",
@@ -73,6 +94,12 @@ class JobCtx:
         if not raw or not raw.get("name"):
             return
         src = raw.pop("_source", None) or "scrape"
+        if is_place_name(raw.get("name")):
+            return                 # Google showed a town's own page, not a business
+        out = self.outside_area(raw)
+        if out:
+            self.outside.append(f"{raw.get('name')} ({out})")
+            return
         self.counts["found"] += 1
         lid, how = leads.upsert(raw, src)
         key = place_key(raw.get("source_url")) if src == "google_maps" else None
@@ -189,6 +216,12 @@ def run_scrape(ctx, p):
     limit = max(5, min(200, int(p.get("limit") or 40)))
     skip_days = int(p.get("skip_recent_days", 30))
     combos = _ordered(sources, keywords, places)
+    # Keep only businesses inside the chosen states (Google also shows nearby places across the border)
+    india = [pl for pl in places if pl["country"] == "India"]
+    if places and all(pl.get("region") for pl in india):
+        ctx.area = {"states": {pl["region"] for pl in india}, "countries": {pl["country"] for pl in places}}
+        if india:
+            ctx.log("Only businesses located in " + ", ".join(sorted(ctx.area["states"])) + " are kept.")
     ctx.log(f"Plan: {len(sources)} source(s) × {len(keywords)} keyword(s) × {len(places)} place(s) = {len(combos)} searches")
     # "Keep going until good leads run out": biggest places first (combos are already in that order);
     # stop once `streak` searches in a row bring no new lead of a good grade, and drop a keyword that
@@ -220,7 +253,7 @@ def run_scrape(ctx, p):
                     continue
                 ctx.log(f"→ {SOURCES[s].label}: “{k}” {('in ' + c) if c else ''}")
                 b.place = {"label": c, "city": pl["city"], "country": pl["country"], "state": pl.get("region") if pl["country"] == "India" else None}
-                before = ctx.counts["found"]
+                before, out0 = ctx.counts["found"], len(ctx.outside)
                 n0, failed = len(ctx.new_ids), False
                 try:
                     recs = SOURCES[s].search(b, k, c, limit) or []
@@ -230,7 +263,11 @@ def run_scrape(ctx, p):
                     failed = True
                     ctx.log(f"  ! error: {str(e).splitlines()[0][:200]}")
                 got = ctx.counts["found"] - before
-                ctx.log(f"  {got} result(s) · total added {ctx.counts['added']}, merged {ctx.counts['merged']}")
+                gone = ctx.outside[out0:]
+                ctx.log(f"  {got} result(s) · total added {ctx.counts['added']}, merged {ctx.counts['merged']}"
+                        + (f" · left out {len(gone)} outside the chosen area: " + "; ".join(gone[:5])
+                           + ("…" if len(gone) > 5 else "") if gone else ""))
+                got += len(gone)       # the search did run: remember it even if every result was outside
                 if dry and not failed:
                     new = ctx.new_ids[n0:]
                     g = sum(1 for r in db.q(f"SELECT grade FROM leads WHERE id IN ({','.join('?' * len(new))})", new)

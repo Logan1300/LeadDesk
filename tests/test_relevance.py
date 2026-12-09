@@ -84,3 +84,29 @@ def test_emptying_the_list_forgets_searches_done():
     ids = [r["id"] for r in db.q("SELECT id FROM leads")]
     leads.delete_leads(ids)
     assert not db.q("SELECT 1 FROM searches_done LIMIT 1", one=True)
+
+
+def test_only_leads_inside_the_chosen_states_are_kept():
+    from core.utils import locate
+    assert locate("B-12, Sector 63, Noida, Uttar Pradesh 201301")[0] == "Uttar Pradesh"
+    assert locate("Shop 5, Old Delhi Road, Gurugram 122001")[0] == "Haryana"      # PIN code beats the road name
+    assert locate("SCO 9, Zirakpur, Punjab 140603")[0] == "Punjab"
+    jid = jobs.create_job("scrape", {"keywords": ["masala company"], "places": [{"label": "Gurugram", "region": "Haryana"}]})
+    ctx = jobs.JobCtx(jid)
+    ctx.area = {"states": {"Haryana"}, "countries": {"India"}}
+    base = {"category": "Spices Wholesaler", "search_keyword": "masala company", "_source": "google_maps",
+            "city": "Gurugram", "state": "Haryana"}             # the search's own city/state hint
+    ctx.emit({**base, "name": "Noida Spice Co", "phones": ["9844444441"], "address": "Sector 63, Noida, Uttar Pradesh 201301"})
+    ctx.emit({**base, "name": "Delhi Masala Mart", "phones": ["9844444442"], "address": "Khari Baoli, Delhi 110006"})
+    ctx.emit({**base, "name": "Gurgaon Masale", "phones": ["9844444443"], "address": "Sector 14, Gurugram, Haryana 122001"})
+    ctx.emit({**base, "name": "Panipat", "phones": [], "address": ""})                       # a town's own page
+    names = [r["name"] for r in db.q("SELECT name FROM leads WHERE first_job_id=?", (jid,))]
+    assert names == ["Gurgaon Masale"]
+    assert len(ctx.outside) == 2
+
+
+def test_a_lead_gets_its_real_city_not_the_searched_one():
+    lid, _ = leads.upsert({"name": "Shree Ghaziabad Spices", "phones": ["9855555551"], "city": "Gurugram",
+                           "state": "Haryana", "address": "Raj Nagar, Ghaziabad, Uttar Pradesh 201002"}, "google_maps")
+    r = db.q("SELECT city, state FROM leads WHERE id=?", (lid,), one=True)
+    assert (r["city"], r["state"]) == ("Ghaziabad", "Uttar Pradesh")

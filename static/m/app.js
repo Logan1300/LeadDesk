@@ -852,7 +852,7 @@ routes.job = async ([id]) => {
         ${j.status === 'paused' ? `<div class="notice warn" style="margin:12px 0 0">✋ A website is asking “are you human?”. Solve it in the browser window on the laptop — the search waits up to 4 minutes.</div>` : ''}
         <div class="stats" style="margin-top:12px;grid-template-columns:repeat(3,1fr)"><div><b>${fmtN(j.found)}</b><span>found</span></div><div><b>${fmtN(j.added)}</b><span>new</span></div><div><b>${fmtN(j.merged)}</b><span>updated</span></div></div>
         ${live ? `<button class="btn red block" style="margin-top:12px" id="j-cancel">Stop this search</button>` : ''}
-        ${j.type === 'scrape' && j.added ? `<a class="btn block" style="margin-top:8px" href="#/leads?session=${j.id}">See all ${fmtN(j.added)} new leads from this search</a>` : ''}
+        ${j.type === 'scrape' && j.added ? `<a class="btn block" style="margin-top:8px" href="#/leads?session=${j.id}">See its ${fmtN(j.added)} new leads</a>` : ''}
         ${!live && j.type === 'scrape' && ['error', 'cancelled'].includes(j.status) && j.progress < j.total ? `<button class="btn pri block" style="margin-top:12px" id="j-resume">Resume — skip finished searches</button>` : ''}
       </div>
       ${r.leads.length ? `<div class="section-h"><h2>New leads</h2><span class="small muted">best first</span></div><div class="list">${r.leads.map(leadRow).join('')}</div>
@@ -870,7 +870,7 @@ routes.job = async ([id]) => {
 };
 
 // ================================================================== LEADS
-const L = Object.assign({ search: '', grade: '', stage: '', mobile: '', followup: '', starred: '', never: '', market: '', session: '', sessionName: '', sort: 'score' }, LS.get('lq', {}));
+const L = Object.assign({ search: '', grade: '', stage: '', mobile: '', followup: '', starred: '', never: '', market: '', session: '', sessionName: '', state: '', segment: '', sort: 'score' }, LS.get('lq', {}));
 function leadRow(l) {
   const due = l.next_followup_at && dt(l.next_followup_at) <= new Date(new Date().setHours(23, 59, 59));
   return `<div class="item" data-lead="${l.id}">${gradeBox(l)}<div class="grow"><div class="t ell">${l.starred ? '★ ' : ''}${esc(l.name)}</div>
@@ -884,6 +884,8 @@ function leadQuery(extra = {}) {
   if (L.search) p.set('search', L.search);
   if (L.grade) p.set('grade', L.grade);
   if (L.stage) p.set('stage', L.stage);
+  if (L.state) p.set('state', L.state);
+  if (L.segment) p.set('segment', L.segment);
   if (L.mobile) p.set('mobile', '1');
   if (L.followup) p.set('followup', 'due');
   if (L.starred) p.set('starred', '1');
@@ -899,12 +901,19 @@ routes.leads = async (_, q) => {
   const stages = (S.meta && S.meta.stages) || [];
   $('#main').innerHTML = `<input type="search" id="l-q" placeholder="Search name, phone, city, notes…" value="${esc(L.search)}">
     <div class="chips scroll" style="margin-top:10px" id="l-f"></div>
-    <div class="row small muted" style="margin:4px 2px 8px"><span id="l-n" class="grow"></span><select id="l-sort" style="width:auto;min-height:34px;padding:4px 10px;font-size:14px">${[['score', 'Best score'], ['created', 'Newest'], ['followup', 'Follow-up date'], ['contacted', 'Last contacted'], ['rating', 'Rating'], ['reviews', 'Most reviews'], ['name', 'Name']].map(([k, l]) => opt(k, l, L.sort)).join('')}</select></div>
+    <div class="row small muted" style="margin:4px 2px 8px"><span id="l-n" class="grow"></span><select id="l-sort" style="width:auto;min-height:34px;padding:4px 10px;font-size:16px">${[['score', 'Best score'], ['created', 'Newest'], ['followup', 'Follow-up date'], ['contacted', 'Last contacted'], ['rating', 'Rating'], ['reviews', 'Most reviews'], ['name', 'Name']].map(([k, l]) => opt(k, l, L.sort)).join('')}</select></div>
     <div id="l-list"></div>`;
   const filters = [['grade', 'A', 'Grade A'], ['grade', 'A,B', 'A + B'], ['followup', '1', 'Follow-up due'], ['mobile', '1', 'Has mobile'], ['never', '1', 'Never contacted'], ['starred', '1', '★ Starred'], ['market', 'global', 'Abroad']];
   const drawF = () => {
     $('#l-f').innerHTML = `<span class="chip ${L.session ? 'on' : ''}" id="l-sess">${L.session ? esc(L.sessionName) : 'All searches'} ▾</span>` + filters.map(([k, v, l]) => `<span class="chip ${L[k] === v ? 'on' : ''}" data-k="${k}" data-v="${v}">${l}</span>`).join('') +
-      `<span class="chip ${L.stage ? 'on' : ''}" id="l-stage">${L.stage ? esc(L.stage) : 'Stage'} ▾</span>`;
+      `<span class="chip ${L.stage ? 'on' : ''}" id="l-stage">${L.stage ? esc(L.stage) : 'Stage'} ▾</span>` +
+      `<span class="chip ${L.state ? 'on' : ''}" id="l-state">${L.state ? esc(L.state) : 'State'} ▾</span>` +
+      `<span class="chip ${L.segment ? 'on' : ''}" id="l-seg">${L.segment ? esc(segLabel(L.segment)) : 'Business type'} ▾</span>`;
+    const pick = (title, key, items) => sheet(`<h3>${title}</h3><div class="list" style="margin-top:10px">${items.map(([v, t]) => `<div class="item" data-pv="${esc(v)}"><div class="grow t">${esc(t)}</div>${L[key] === v ? ic('check') : ''}</div>`).join('')}</div>`, sh => {
+      $$('[data-pv]', sh).forEach(it => it.onclick = () => { L[key] = it.dataset.pv; closeSheet(); drawF(); load(true); });
+    });
+    $('#l-state').onclick = () => pick('State', 'state', [['', 'All states'], ...((S.meta && S.meta.lead_states) || []).map(x => [x, x])]);
+    $('#l-seg').onclick = () => pick('Business type', 'segment', [['', 'All types'], ...((S.meta && S.meta.segments) || []).map(x => [x.key, x.label])]);
     $('#l-sess').onclick = async () => {
       let r; try { r = await api('/api/sessions'); } catch (e) { return; }
       const d = x => x ? new Date(x.replace(' ', 'T')).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '';
