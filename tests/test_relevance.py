@@ -110,3 +110,12 @@ def test_a_lead_gets_its_real_city_not_the_searched_one():
                            "state": "Haryana", "address": "Raj Nagar, Ghaziabad, Uttar Pradesh 201002"}, "google_maps")
     r = db.q("SELECT city, state FROM leads WHERE id=?", (lid,), one=True)
     assert (r["city"], r["state"]) == ("Ghaziabad", "Uttar Pradesh")
+
+
+def test_pin_codes_of_border_areas():
+    from core.utils import pin_state, locate
+    assert pin_state("823001") == "Bihar" and pin_state("834001") == "Jharkhand" and pin_state("814112") == "Jharkhand"
+    assert pin_state("160062") is None                      # Chandigarh and Mohali share 160
+    assert locate("Phase 7, Sahibzada Ajit Singh Nagar, Punjab 160062")[0] == "Punjab"
+    assert locate("Sector 17, Chandigarh 160017")[0] == "Chandigarh"
+    assert pin_state("201301") == "Uttar Pradesh" and pin_state("122001") == "Haryana" and pin_state("110006") == "Delhi"

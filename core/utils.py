@@ -443,7 +443,8 @@ def find_state(text, city=None):
 
 
 # First three digits of an Indian PIN code -> state. Ranges that cross a state border are left out (None).
-_PIN3 = [((110, 110), "Delhi"), ((121, 136), "Haryana"), ((140, 159), "Punjab"), ((160, 160), "Chandigarh"),
+# (160 is shared by Chandigarh and Mohali in Punjab, so it is left to the state named in the address.)
+_PIN3 = [((110, 110), "Delhi"), ((121, 136), "Haryana"), ((140, 159), "Punjab"),
          ((171, 177), "Himachal Pradesh"), ((180, 193), "Jammu and Kashmir"), ((194, 194), "Ladakh"),
          ((201, 243), "Uttar Pradesh"), ((245, 245), "Uttar Pradesh"), ((246, 246), "Uttarakhand"),
          ((248, 249), "Uttarakhand"), ((250, 261), "Uttar Pradesh"), ((263, 263), "Uttarakhand"),
@@ -454,8 +455,8 @@ _PIN3 = [((110, 110), "Delhi"), ((121, 136), "Haryana"), ((140, 159), "Punjab"),
          ((700, 736), "West Bengal"), ((737, 737), "Sikkim"), ((741, 743), "West Bengal"),
          ((744, 744), "Andaman and Nicobar Islands"), ((751, 770), "Odisha"), ((781, 788), "Assam"),
          ((790, 792), "Arunachal Pradesh"), ((793, 794), "Meghalaya"), ((795, 795), "Manipur"), ((796, 796), "Mizoram"),
-         ((797, 798), "Nagaland"), ((799, 799), "Tripura"), ((800, 813), "Bihar"), ((814, 835), "Jharkhand"),
-         ((841, 855), "Bihar")]
+         ((797, 798), "Nagaland"), ((799, 799), "Tripura"), ((800, 813), "Bihar"), ((814, 816), "Jharkhand"),
+         ((817, 824), "Bihar"), ((825, 835), "Jharkhand"), ((841, 855), "Bihar")]
 
 
 def pin_state(pin):

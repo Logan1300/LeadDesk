@@ -5,7 +5,7 @@ from . import db
 from .library import CALL_SCRIPTS, CITIES, DEFAULT_TEMPLATES, KEYWORDS, MARKET_OF_INDIA_TEMPLATES
 from .world import GLOBAL_CITIES, GLOBAL_KEYWORDS, GLOBAL_TEMPLATES, INDIA_EXTRA_KEYWORDS, INDIA_TRADE_AREAS
 
-SEED_VERSION = 4
+SEED_VERSION = 5
 
 DEFAULT_PROFILE = {
     "company": "Shri Ishan Industries", "sender_name": "Manuraj Verma", "phone": "", "email": "", "website": "",
@@ -49,6 +49,8 @@ def seed():
         seed_v3()
     if (db.get_setting("seed_version") or 0) < 4:
         seed_v4()
+    if (db.get_setting("seed_version") or 0) < 5:
+        seed_v5()
     if not db.q("SELECT 1 FROM leads LIMIT 1", one=True):
         db.x("DELETE FROM searches_done")   # no leads: nothing counts as "already searched"
     # settings added in later versions
@@ -127,3 +129,26 @@ def seed_v4():
     # 4.2.8 grading: "is it a hing buyer?" gate + smaller review weight -> re-grade every lead once
     db.insert("jobs", {"type": "rescore", "params": "{}", "status": "queued", "created_at": db.now(), "log": ""})
     db.set_setting("seed_version", 4)
+
+
+def seed_v5():
+    """4.2.9: every lead's real state/city from its own address, and its business type from its Google category and
+    name (not the keyword searched); then re-grade everything once."""
+    from . import leads
+    from .utils import city_states, locate
+    for r in db.q("SELECT id, name, category, description, search_keyword, address, city, state, country FROM leads"):
+        upd = {}
+        if (r["country"] or "India") == "India" and r["address"]:
+            st, c = locate(r["address"])
+            if st and st != r["state"]:
+                upd["state"] = st
+            cs = city_states(r["city"]) if r["city"] else set()
+            if st and (not r["city"] or (cs and st not in cs)) and c != r["city"]:
+                upd["city"] = c
+        seg = leads.classify(r["name"] or "", r["category"] or "", r["description"] or "", r["search_keyword"] or "",
+                             leads.keyword_segment(r["search_keyword"]), r["country"] or "India")
+        upd["segment"] = seg
+        db.update("leads", r["id"], upd)
+    if not db.q("SELECT 1 FROM jobs WHERE type='rescore' AND status='queued'", one=True):
+        db.insert("jobs", {"type": "rescore", "params": "{}", "status": "queued", "created_at": db.now(), "log": ""})
+    db.set_setting("seed_version", 5)

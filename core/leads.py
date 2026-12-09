@@ -43,7 +43,8 @@ NAME_SEGMENTS = [
     (_C(r"namkeen|bhujia|farsan|snacks|khakh?ra|\bsev\b|mathri|chips|wafers|gathiya|chakli|murukku"), "namkeen_snacks"),
     (_C(r"pickle|achaa?r|papad|chutney|mangodi"), "pickle_papad"),
     (_C(r"(masala|masale|spices?|mirch)\b.*\b(traders?|trading|wholesal\w*|distribut\w*|agenc(y|ies)|store|bhandar|"
-        r"kirana|shop|dealers?|stockists?|merchants?|suppliers?)\b"), "spice_wholesaler"),
+        r"kirana|shop|dealers?|stockists?|merchants?|suppliers?|mandi)\b|"
+        r"\b(traders?|trading|wholesal\w*|distribut\w*)\b.*\b(masala|masale|spices?|mirch)"), "spice_wholesaler"),
     (_C(r"masala|masale|spices?|mirch|seasoning|condiment|grinding"), "spice_manufacturer"),
     (_C(r"cater|tiffin|banquet"), "caterer"),
     (_C(r"canteen|central kitchen|food service|\bmess\b"), "institutional"),
@@ -94,6 +95,8 @@ def _classify(name, category, description, keyword_segment):
         return by_cat
     general = not category or bool(relevance.GENERAL_TRADE.match(category)) or \
         bool(re.fullmatch(r"(store|market|shop|corporate office|business|suppliers?)", category, re.I))
+    if by_name == "grocery_retail" and re.search(r"wholesal|distribut", category, re.I):
+        return "spice_wholesaler"   # a kirana WHOLESALER
     if by_name:
         return by_name
     if not general or relevance.judge(name, category)[0] == "not":
