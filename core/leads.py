@@ -338,6 +338,6 @@ def merge_leads(keep_id, other_ids):
 
 def delete_leads(ids):
     for i in ids:
-        for t in ("activities", "tasks", "enrollments"):
+        for t in ("activities", "tasks", "enrollments", "lead_jobs", "seen_places"):
             db.x(f"DELETE FROM {t} WHERE lead_id=?", (i,))
         db.x("DELETE FROM leads WHERE id=?", (i,))
