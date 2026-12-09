@@ -376,14 +376,11 @@ def find_city(text):
     a state, the last city that belongs to that state wins (e.g. 'Udaipur, Tripura' vs 'Udaipur, Rajasthan')."""
     if not text:
         return None
-    found = [_city_lookup[m.group(1).lower()] for m in _city_regex.finditer(text)]
+    found = [_city_lookup[m.group(1).lower()] for m in _city_regex.finditer(text) if not _in_road_name(text, m.end())]
     if not found:
         return None
-    sm = None
-    for sm in _state_regex.finditer(text):
-        pass
-    if sm:
-        state = next((x for x in INDIAN_STATES if x.lower() == sm.group(1).lower()), None)
+    state = named_state(text)      # a state named as a state, not inside a road name ("Delhi Road, Meerut")
+    if state:
         in_state = [c for c in found if state in _city_states.get(c, ())]
         if in_state:
             return in_state[-1]
@@ -395,7 +392,7 @@ def find_state_of(city, text=None):
     states = _city_states.get(city) or set()
     if len(states) == 1:
         return next(iter(states))
-    st = find_state(text) if text else None
+    st = named_state(text) if text else None
     return st if st in states else _city_state.get(city)
 
 
@@ -446,7 +443,7 @@ def find_state(text, city=None):
 # (160 is shared by Chandigarh and Mohali in Punjab, so it is left to the state named in the address.)
 _PIN3 = [((110, 110), "Delhi"), ((121, 136), "Haryana"), ((140, 159), "Punjab"),
          ((171, 177), "Himachal Pradesh"), ((180, 193), "Jammu and Kashmir"), ((194, 194), "Ladakh"),
-         ((201, 243), "Uttar Pradesh"), ((245, 245), "Uttar Pradesh"), ((246, 246), "Uttarakhand"),
+         ((201, 243), "Uttar Pradesh"), ((245, 245), "Uttar Pradesh"),
          ((248, 249), "Uttarakhand"), ((250, 261), "Uttar Pradesh"), ((263, 263), "Uttarakhand"),
          ((270, 285), "Uttar Pradesh"), ((301, 345), "Rajasthan"), ((360, 395), "Gujarat"), ((403, 403), "Goa"),
          ((400, 402), "Maharashtra"), ((404, 445), "Maharashtra"), ((450, 488), "Madhya Pradesh"),
@@ -456,7 +453,8 @@ _PIN3 = [((110, 110), "Delhi"), ((121, 136), "Haryana"), ((140, 159), "Punjab"),
          ((744, 744), "Andaman and Nicobar Islands"), ((751, 770), "Odisha"), ((781, 788), "Assam"),
          ((790, 792), "Arunachal Pradesh"), ((793, 794), "Meghalaya"), ((795, 795), "Manipur"), ((796, 796), "Mizoram"),
          ((797, 798), "Nagaland"), ((799, 799), "Tripura"), ((800, 813), "Bihar"), ((814, 816), "Jharkhand"),
-         ((817, 824), "Bihar"), ((825, 835), "Jharkhand"), ((841, 855), "Bihar")]
+         ((817, 821), "Bihar"), ((822, 822), "Jharkhand"), ((823, 824), "Bihar"), ((825, 835), "Jharkhand"),
+         ((841, 855), "Bihar")]
 
 
 def pin_state(pin):
@@ -471,16 +469,39 @@ def pin_state(pin):
     return None
 
 
+# a state name that is part of a road / gate / highway name ("Old Delhi Road", "Delhi Gate", "Jaipur-Delhi Highway")
+_ROADISH = re.compile(r"\s*[-–]?\s*(road|rd|gate|highway|hwy|marg|bypass|expressway|chowk|bhawan|bhavan|colony|"
+                      r"nagar|bazar|bazaar|market|mandi|darwaza|wala|wali|vihar|enclave)\b", re.I)
+
+
+def _in_road_name(text, end):
+    """True when the place name ending at `end` is part of a road / gate name: the rest of that address part
+    (up to the next comma) has a road word — 'Delhi Road', 'Old Delhi Gurgaon Road', 'Delhi - Rohtak Rd'."""
+    stop = text.find(",", end)
+    part = text[end:stop if stop >= 0 else end + 40]
+    return bool(_ROADISH.search(part))
+
+
+def named_state(text):
+    """The last state named in an address as a state, ignoring road / gate names like 'Old Delhi Road'."""
+    found = None
+    for m in _state_regex.finditer(text or ""):
+        if _in_road_name(text, m.end()):
+            continue
+        found = next(s for s in INDIAN_STATES if s.lower() == m.group(1).lower())
+    return found
+
+
 def locate(address, city=None):
-    """(state, city) where an Indian address really is. The PIN code is trusted first (an address like
-    'Old Delhi Road, Gurugram 122001' names Delhi but is in Haryana), then a state named in the address,
-    then the state of the city named in the address."""
+    """(state, city) where an Indian address really is. A state named in the address (not as part of a road name)
+    and the PIN code are used first — when they disagree, the named state wins; then the state of the city named."""
     addr = address or ""
     pin = find_pincode(addr)
+    named = named_state(addr)
     st = pin_state(pin) if pin else None
+    if named and named != st:
+        st = named
     c = find_city(addr)
-    if not st:
-        st = find_state(addr)
     if not st and c:
         st = find_state_of(c, addr)
     if c and st and st not in (_city_states.get(c) or {st}):
@@ -488,6 +509,13 @@ def locate(address, city=None):
     if not st and city:
         st = find_state_of(city)
     return st, c
+
+
+def looks_indian(address):
+    """An address with an Indian PIN code or an Indian state named as a state is in India
+    (even when it also has a foreign word, e.g. 'Hong Kong Bazaar, Gurugram, Haryana 122003')."""
+    pin = find_pincode(address or "")
+    return bool((pin and pin_state(pin)) or named_state(address or ""))
 
 
 def find_pincode(text):

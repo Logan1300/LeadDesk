@@ -38,7 +38,7 @@ CATEGORY_SEGMENTS = [
     (_C(r"flour|rice mill|oil mill|chakki|grain|\bmill\b|dal mill|pulses"), "grain_mill"),
 ]
 NAME_SEGMENTS = [
-    (_C(r"\b(hing|heeng|hingu|asafoet\w*)\b"), "hing_trade"),
+    (_C(r"\b(hing|hingwal[ae]|heeng|hingu|asafoet\w*)\b"), "hing_trade"),
     (_C(r"chakki|chaki\b|pisai|pissai|peesai|pisaai|peesing|pisai kend|grinding (centre|center|shop)"), "grain_mill"),
     (_C(r"namkeen|bhujia|farsan|snacks|khakh?ra|\bsev\b|mathri|chips|wafers|gathiya|chakli|murukku"), "namkeen_snacks"),
     (_C(r"pickle|achaa?r|papad|chutney|mangodi"), "pickle_papad"),
@@ -398,8 +398,9 @@ def merge_leads(keep_id, other_ids):
         db.update("leads", keep_id, {"sources": json.dumps(sorted(srcs))})
         for t in ("activities", "tasks", "email_log"):
             db.x(f"UPDATE {t} SET lead_id=? WHERE lead_id=?", (keep_id, oid))
-        db.x("UPDATE OR IGNORE enrollments SET lead_id=? WHERE lead_id=?", (keep_id, oid))
-        db.x("DELETE FROM enrollments WHERE lead_id=?", (oid,))
+        for t in ("enrollments", "lead_jobs", "seen_places"):
+            db.x(f"UPDATE OR IGNORE {t} SET lead_id=? WHERE lead_id=?", (keep_id, oid))
+            db.x(f"DELETE FROM {t} WHERE lead_id=?", (oid,))
         db.x("DELETE FROM leads WHERE id=?", (oid,))
     scoring.rescore(keep_id)
 

@@ -136,6 +136,18 @@ gate for remote use, and protection of the laptop app against requests from othe
 **4.1:** phone access without a domain (free workers.dev address, set up in one go), and the local AI now detects your
 graphics card (e.g. GTX 1650), recommends a model that fits it and has a speed test.
 **4.2:** phone access with **no card** (no Zero Trust needed), and step-by-step Ollama setup below.
+**4.2.9: searches stay inside the chosen state; business type from the real category.**
+- A search keeps only businesses whose own address (PIN code first, then the state named in it) is in the states you
+  picked. Google's nearby results across the border (Delhi, Noida, Zirakpur…) are left out and listed in the log.
+  Road names like "Old Delhi Road" or "Delhi Gate" no longer count as the state. Each lead's city and state come from its
+  own address, not from the city searched.
+- Business type comes from the Google category, then the name; the keyword searched is used only when both say nothing.
+  New types: "Grocery & kirana shops" and "Flour, rice & oil mills (atta chakki)". Atta chakkis, market squares,
+  packaging / engineering / detergent / pan-masala firms no longer get high grades.
+- Phone Leads: new **State** and **Business type** filters. Phone buttons wrap long labels instead of spilling out.
+- Checked on every screen at 320 / 360 / 412 px phones and 1024 / 1366 px laptops, plus a slow-connection test.
+- Existing leads get their state, city and business type re-checked once, then are re-graded.
+
 **4.2.8: only hing buyers get good grades; faster searches; search sessions.**
 - **Is it a hing buyer?** Every lead is first judged from its own Google category, name and description — never from the
   keyword searched (Google pads results with nearby businesses of other trades). Another trade (cement, ready-mix

@@ -325,8 +325,6 @@ def rescore(lead_id, cfg=None):
     v = verdict_of(lead)[0]
     upd = {"score": total, "grade": grade, "fit_score": fit, "rep_score": rep, "relevance": v,
            "reach_score": reach, "engagement_score": eng, "score_breakdown": json.dumps(parts)}
-    if v == "not" and lead.get("segment") not in (None, "", "other") and not lead.get("relevant") == 0:
-        upd["segment"] = "other"   # a cement supplier is not a "spice wholesaler" just because we searched for one
     db.update("leads", lead_id, upd)
     return total
 

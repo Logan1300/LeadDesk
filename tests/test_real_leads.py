@@ -64,6 +64,17 @@ CASES = [
     ("Bharti Home Products", "Food processing equipment", "spice grinding mill", "other", {"not"}),
     ("Mast Banarasi Paan Bahadurgarh", "Food products supplier", "masala company", "spice_wholesaler", {"not"}),
     ("Puri's Dhaba", "Cured ham bar", "chaat masala manufacturer", "restaurant", {"check", "not"}),
+    # found by the independent review: real food buyers that must NOT be ruled out
+    ("Sodexo Food Solutions India", "Caterer", "", "caterer", {"buyer"}),
+    ("Agro Tech Foods Ltd", "", "", "food_processing", {"buyer"}),
+    ("Gold Coin Masala Pack", "Spice manufacturer", "", "spice_manufacturer", {"buyer"}),
+    ("Gupta Paan & Namkeen", "", "", "namkeen_snacks", {"buyer"}),
+    ("Mahesh Lunch Home", "Seafood restaurant", "", "restaurant", {"buyer"}),
+    ("Barbeque Nation", "Barbecue restaurant", "", "restaurant", {"buyer"}),
+    ("Shree Ram General Stores", "", "", "grocery_retail", {"buyer"}),
+    ("Ramesh Hingwale", "", "", "hing_trade", {"buyer"}),
+    ("Gandhi Brothers", "Wholesaler", "", "other", {"check"}),
+    ("Kitchen World", "Home goods store", "", "other", {"check", "not"}),
     # unclear: kept, at most C
     ("Kd industries", "Corporate office", "masala company", "spice_manufacturer", {"check"}),
     ("Fresh Food Processing", "Cold storage facility", "asafoetida manufacturer", "food_processing", {"check", "not"}),

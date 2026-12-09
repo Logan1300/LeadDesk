@@ -106,9 +106,12 @@ def seed_v3():
 
 def seed_v4():
     """Search sessions: give leads found before 4.2.8 the session (job) that was running when they were added."""
-    for j in db.q("SELECT id, started_at, finished_at FROM jobs WHERE type='scrape' AND started_at IS NOT NULL ORDER BY id"):
-        end = j["finished_at"] or "9999-12-31"
-        db.x("UPDATE leads SET first_job_id=? WHERE first_job_id IS NULL AND created_at>=? AND created_at<=?",
+    js = db.q("SELECT id, started_at, finished_at FROM jobs WHERE type='scrape' AND started_at IS NOT NULL ORDER BY started_at")
+    for n, j in enumerate(js):
+        nxt = js[n + 1]["started_at"] if n + 1 < len(js) else None
+        end = j["finished_at"] or nxt or "9999-12-31"
+        db.x("""UPDATE leads SET first_job_id=? WHERE first_job_id IS NULL AND created_at>=? AND created_at<=?
+                AND coalesce(sources, '') NOT LIKE '%manual%' AND coalesce(sources, '') NOT LIKE '%import%'""",
              (j["id"], j["started_at"], end))
         db.x("""INSERT OR IGNORE INTO lead_jobs(lead_id, job_id, how, at)
                 SELECT id, ?, 'new', created_at FROM leads WHERE first_job_id=?""", (j["id"], j["id"]))
@@ -136,19 +139,24 @@ def seed_v5():
     name (not the keyword searched); then re-grade everything once."""
     from . import leads
     from .utils import city_states, locate
-    for r in db.q("SELECT id, name, category, description, search_keyword, address, city, state, country FROM leads"):
+    for r in db.q("SELECT id, name, category, description, search_keyword, address, city, state, country, segment "
+                  "FROM leads"):
         upd = {}
         if (r["country"] or "India") == "India" and r["address"]:
             st, c = locate(r["address"])
             if st and st != r["state"]:
                 upd["state"] = st
             cs = city_states(r["city"]) if r["city"] else set()
-            if st and (not r["city"] or (cs and st not in cs)) and c != r["city"]:
+            if st and c and (not r["city"] or (cs and st not in cs)) and c != r["city"]:
                 upd["city"] = c
         seg = leads.classify(r["name"] or "", r["category"] or "", r["description"] or "", r["search_keyword"] or "",
                              leads.keyword_segment(r["search_keyword"]), r["country"] or "India")
-        upd["segment"] = seg
-        db.update("leads", r["id"], upd)
+        # only replace a type that came from the searched keyword (the old automatic rule), never one you chose
+        if seg != r["segment"] and (r["segment"] in (None, "", "other") or
+                                    r["segment"] == leads.keyword_segment(r["search_keyword"])):
+            upd["segment"] = seg
+        if upd:
+            db.update("leads", r["id"], upd)
     if not db.q("SELECT 1 FROM jobs WHERE type='rescore' AND status='queued'", one=True):
         db.insert("jobs", {"type": "rescore", "params": "{}", "status": "queued", "created_at": db.now(), "log": ""})
     db.set_setting("seed_version", 5)

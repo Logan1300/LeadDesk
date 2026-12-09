@@ -15,12 +15,12 @@ your override -> category says another trade -> name says another trade -> food 
 import re
 
 # ---------------------------------------------------------------- words that say "food business"
-FOOD = (r"\b(hing|heeng|asafoet\w*|masala\w*|masale|spices?|mirch|namkeen|bhujia|farsan|snacks?|khakh?ra|papad|pickles?|"
+FOOD = (r"\b(hing|hingwal[ae]|heeng|asafoet\w*|masala\w*|masale|spices?|mirch|namkeen|bhujia|farsan|snacks?|khakh?ra|papad|pickles?|"
         r"achaa?r|chutney|food\w*|grocer\w*|grocery|kirana|provision|fmcg|dry ?fruits?|caterer\w*|catering|"
         r"banquet\w*|tiffin|canteen|mess|restaurant\w*|dhaba|bhojan\w*|thali|rasoi|sweets?|mithai|halwai|"
         r"mishth?an|misthan|dal|pulses|besan|atta|chakki|flour|rice|oil mills?|condiments?|seasonings?|herbal\w*|herbs?|"
-        r"ayurved\w*|churna|chooran|hajm\w*|pansari|gandhi|supermarket|hypermarket|department(al)? store|"
-        r"general store|cash (and|&) carry|hotels?|resorts?|dhaba|panipuri|chaat|bhojnalaya|langar|"
+        r"ayurved\w*|churna|chooran|hajm\w*|pansari|gandhi (store|stores|pansari|kirana)|supermarket|hypermarket|"
+        r"department(al)? stores?|general stores?|cash (and|&) carry|hotels?|resorts?|dhaba|panipuri|chaat|bhojnalaya|langar|"
         r"temple|mandir|gurudwara|gurdwara|ashram|iskcon|kitchen)\b")
 # food words that are too common in other trades to prove anything when they are the only food word
 WEAK_FOOD = {"kitchen", "hotel", "hotels", "rice", "flour", "oil mill", "oil mills", "herb", "herbs", "gandhi",
@@ -82,7 +82,7 @@ CAT_HARD = re.compile(r"\b(equipment|machinery|machines?|furniture|remodel\w*|in
                       r"doctor|hospital|pharmacy|drug ?store|cosmetics?|beauty)\b", re.I)
 # foreign-cuisine places: no hing in the menu
 FOREIGN = re.compile(r"\b(pizza|hamburger|burger|italian|korean|lebanese|japanese|sushi|thai|mexican|steak|"
-                     r"brewpub|pub|bar & grill|barbecue|seafood|cured ham|ham bar|wine bar)\b", re.I)
+                     r"brewpub|pub|bar & grill|cured ham|ham bar|wine bar)\b", re.I)
 # a category with one of these is a real food trade whatever else it says
 STRONG_CAT = re.compile(r"restaurant|caterer|catering|sweet|grocer|spice|masala|food (manufacturer|products?|"
                         r"processing|producer|store|broker|service|seasoning)|food & beverage|fmcg|wholesale food|"
@@ -102,12 +102,18 @@ AYUR = re.compile(r"\b(ayurved\w*|herbal\w*|herbs?|churna|chooran|hajm\w*|digest
 
 # words in a NAME that rule a business out even when the name also has a food word
 # ("Sunpack Solutions", "Fill Pack Industries", "Grain Milling Technology", "Noor Pan Masala", "XYZ Engineers")
-NAME_HARD = re.compile(r"(pack\b|packaging|packers|pack ?tech|engineer\w*|engineering|technolog\w*|\btech\b|ecotech|"
-                       r"detergent|soap|machin\w*|equipment|plastics?|polymers?|chemicals?|pan masala|gutkha|zarda|"
-                       r"tobacco|\bpaan\b|material solutions|\bsolutions\b)", re.I)
+NAME_HARD = re.compile(r"(packaging|packers|pack ?tech|engineer\w*|engineering|detergent|\bsoaps?\b|machin\w*|"
+                       r"equipment|plastics?|polymers?|chemicals?|pan masala|gutkha|zarda|tobacco)", re.I)
+# ...these only when nothing in the name or category says food ("Sodexo Food Solutions", "Agro Tech Foods",
+# "Gold Coin Masala Pack", "Gupta Paan & Namkeen" are food businesses)
+NAME_SOFT_OUT = re.compile(r"(pack\b|technolog\w*|\btech\b|ecotech|\bpaan\b|material solutions|\bsolutions\b)", re.I)
 
 
 MILL_WORDS = {"atta", "chakki", "flour", "rice", "oil mill", "oil mills", "dal", "besan", "pulses"}
+
+
+def name_strong_early(name):
+    return bool(_strong(_food_words(name)))
 
 
 def _food_words(text):
@@ -137,6 +143,10 @@ def judge(name="", category="", description="", keyword="", override=None):
         return "not", "You marked this as not a hing buyer"
     nf, cf = _food_words(name), _food_words(category)
     hn = NAME_HARD.search(name)
+    if not hn and not name_strong_early(name):
+        hn = re.search(r"\bpaan\b|\bpan shop", name, re.I)        # a paan shop, whatever Google calls it
+        if not hn and not STRONG_CAT.search(category):
+            hn = NAME_SOFT_OUT.search(name)
     if hn:
         return "not", f"The name says “{hn.group(0).strip()}” — not a buyer of hing"
     name_strong = _strong(nf)
@@ -147,7 +157,7 @@ def judge(name="", category="", description="", keyword="", override=None):
         return ("check", f"{cat_label}, though the name says “{name_strong[0]}”") if name_strong else \
             ("not", f"{cat_label} — a market place, not a business")
     h = CAT_HARD.search(category)
-    if h:
+    if h and not (re.search(r"ayurved|herbal|unani", category, re.I) and h.group(0).lower() in ("pharmacy", "drug store")):
         return "not", f"{cat_label} — not a buyer of hing"
     f = FOREIGN.search(category)
     if f:
@@ -187,8 +197,10 @@ def judge(name="", category="", description="", keyword="", override=None):
     mill = [w for w in nf if w in MILL_WORDS]
     if mill:
         return "check", f"The name says “{mill[0]}” — a flour / grain mill uses little hing"
-    if nf:
-        return "buyer", f"The name says “{nf[0]}”"
+    if nf:   # only words like "hotel", "kitchen", "herbs" in the name: probably food, not proven
+        if keyword and _strong(_food_words(keyword)):
+            return "likely", f"The name says “{nf[0]}” and it turned up for “{keyword}”"
+        return "check", f"The name says “{nf[0]}” — not clearly a food business"
     # 6. description / website words (IndiaMART and JustDial listings often have no category)
     df = _strong(_food_words(description))
     if df and not _other(description[:300]):
@@ -208,13 +220,20 @@ def judge(name="", category="", description="", keyword="", override=None):
 
 
 def card_category(card_text, name=""):
-    """The category from a Google Maps result card ("Name | 4.3 | (120) | Spices Wholesaler | · | address…")."""
+    """The category from a Google Maps result card ("Name | 4.3 | (120) | Spices Wholesaler | · | address"):
+    the first piece after the name / rating / review count. "" when that piece is not clearly a category."""
     for p in (card_text or "").split("|"):
-        p = p.strip(" ··")
-        if not p or p == name or len(p) > 60 or re.search(r"\d", p):
+        p = p.strip(" \u00b7\u22c5\u2022")
+        if not p or p == name:
             continue
-        if re.fullmatch(r"(no reviews|open|closed|closes.*|opens.*|open 24 hours|temporarily closed|"
-                        r"permanently closed|sponsored|website|directions|call|share|save)", p, re.I):
+        if re.fullmatch(r"[0-5](\.\d)?|\(?[\d,.]+[kK]?\)?|no reviews|sponsored|ad|\W+", p, re.I):
             continue
+        if re.fullmatch(r"\d-star hotel|(wholesale |produce |farmers'? |vegetable wholesale )?market|shopping mall", p, re.I):
+            return p
+        # an address or opening time in the category slot means the card shows no category
+        if len(p) > 50 or not re.search(r"[A-Za-z]", p) or re.search(r"\d", p) or re.search(
+                r"\b(road|rd|marg|nagar|sector|street|colony|bazar|chowk|gali|near|opp|behind|open|opens|closes|"
+                r"closed|hospital|college|highway|bypass|market|mandi|complex|plaza|mall)\b", p, re.I):
+            return ""
         return p
     return ""

@@ -10,7 +10,7 @@ import time
 from urllib.parse import parse_qs, quote, quote_plus, unquote, urljoin, urlparse
 from core import relevance
 
-from core.utils import (clean, extract_emails, extract_phones, find_city, find_country, find_gstin, find_phone_strings,
+from core.utils import (looks_indian, clean, extract_emails, extract_phones, find_city, find_country, find_gstin, find_phone_strings,
                         is_directory_url)
 from .parse import (card_entities, jsonld_entities, merge_entities, script_json_entities, soup_of,
                     visible_text)
@@ -105,7 +105,8 @@ def _to_lead(rec, source, keyword, city_hint=None, country=None, state_hint=None
         "designation": rec.get("designation"),
         "source_url": rec.get("profile") or rec.get("source_url"), "search_keyword": keyword,
         "signals": signals, "_source": source,
-        "country": rec.get("country") or find_country(rec.get("address") or "") or country,
+        "country": "India" if looks_indian(rec.get("address")) else
+                   (rec.get("country") or find_country(rec.get("address") or "") or country),
     }
 
 
@@ -248,6 +249,8 @@ class GoogleMaps:
             cat = relevance.card_category(txt, nm)
             if cat and relevance.judge(nm, cat)[0] == "not":
                 other.append(f"{nm} ({cat})")
+                if b.ctx and hasattr(b.ctx, "skipped"):
+                    b.ctx.skipped += 1
                 continue
             todo.append(h)
         if known or other:

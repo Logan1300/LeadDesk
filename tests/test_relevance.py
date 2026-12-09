@@ -99,7 +99,7 @@ def test_only_leads_inside_the_chosen_states_are_kept():
     ctx.emit({**base, "name": "Noida Spice Co", "phones": ["9844444441"], "address": "Sector 63, Noida, Uttar Pradesh 201301"})
     ctx.emit({**base, "name": "Delhi Masala Mart", "phones": ["9844444442"], "address": "Khari Baoli, Delhi 110006"})
     ctx.emit({**base, "name": "Gurgaon Masale", "phones": ["9844444443"], "address": "Sector 14, Gurugram, Haryana 122001"})
-    ctx.emit({**base, "name": "Panipat", "phones": [], "address": ""})                       # a town's own page
+    ctx.emit({**base, "name": "Panipat", "phones": [], "address": "", "category": ""})      # a town's own page
     names = [r["name"] for r in db.q("SELECT name FROM leads WHERE first_job_id=?", (jid,))]
     assert names == ["Gurgaon Masale"]
     assert len(ctx.outside) == 2

@@ -8,7 +8,7 @@ import traceback
 from datetime import datetime, timedelta
 
 from . import db, emailer, leads, scoring
-from .utils import canonical_country, find_country, is_place_name, locate
+from .utils import canonical_country, find_country, is_place_name, locate, looks_indian
 
 _lock = threading.Lock()
 _started = False
@@ -23,6 +23,7 @@ class JobCtx:
         self.counts = {"found": 0, "added": 0, "merged": 0}
         self.area = None       # {"states": {...}, "countries": {...}}: keep only businesses located there
         self.outside = []      # businesses dropped because they are outside the chosen area
+        self.skipped = 0       # results not opened: another trade, or already in the list but outside the area
         self._last_flush = 0
 
     def log(self, msg):
@@ -47,7 +48,7 @@ class JobCtx:
         if not self.area:
             return None
         addr = raw.get("address") or ""
-        country = canonical_country(raw.get("country")) or find_country(addr) or "India"
+        country = "India" if looks_indian(addr) else (canonical_country(raw.get("country")) or find_country(addr) or "India")
         if country not in self.area["countries"]:
             return country
         if country == "India" and self.area["states"]:
@@ -73,6 +74,7 @@ class JobCtx:
         if self.area and self.area["states"]:
             r = db.q("SELECT state, country FROM leads WHERE id=?", (lead_id,), one=True)
             if r and (r["country"] or "India") == "India" and r["state"] and r["state"] not in self.area["states"]:
+                self.skipped += 1
                 return             # already in your list, but outside this search's area: not part of it
         self.counts["found"] += 1
         self.counts["merged"] += 1
@@ -94,8 +96,9 @@ class JobCtx:
         if not raw or not raw.get("name"):
             return
         src = raw.pop("_source", None) or "scrape"
-        if is_place_name(raw.get("name")):
-            return                 # Google showed a town's own page, not a business
+        if is_place_name(raw.get("name")) and not (raw.get("phones") or raw.get("phone")) and not raw.get("category"):
+            self.log(f"  ↷ left out “{raw.get('name')}” (a town's page, not a business)")
+            return
         out = self.outside_area(raw)
         if out:
             self.outside.append(f"{raw.get('name')} ({out})")
@@ -253,7 +256,7 @@ def run_scrape(ctx, p):
                     continue
                 ctx.log(f"→ {SOURCES[s].label}: “{k}” {('in ' + c) if c else ''}")
                 b.place = {"label": c, "city": pl["city"], "country": pl["country"], "state": pl.get("region") if pl["country"] == "India" else None}
-                before, out0 = ctx.counts["found"], len(ctx.outside)
+                before, out0, sk0 = ctx.counts["found"], len(ctx.outside), ctx.skipped
                 n0, failed = len(ctx.new_ids), False
                 try:
                     recs = SOURCES[s].search(b, k, c, limit) or []
@@ -267,7 +270,7 @@ def run_scrape(ctx, p):
                 ctx.log(f"  {got} result(s) · total added {ctx.counts['added']}, merged {ctx.counts['merged']}"
                         + (f" · left out {len(gone)} outside the chosen area: " + "; ".join(gone[:5])
                            + ("…" if len(gone) > 5 else "") if gone else ""))
-                got += len(gone)       # the search did run: remember it even if every result was outside
+                got += len(gone) + ctx.skipped - sk0   # the search did run: remember it even if nothing was kept
                 if dry and not failed:
                     new = ctx.new_ids[n0:]
                     g = sum(1 for r in db.q(f"SELECT grade FROM leads WHERE id IN ({','.join('?' * len(new))})", new)
@@ -395,7 +398,8 @@ RUNNERS = {"scrape": run_scrape, "enrich": run_enrich, "rescore": run_rescore, "
 
 
 def _job_loop():
-    db.x("UPDATE jobs SET status='error', message='Interrupted (app was closed)' WHERE status IN ('running','paused')")
+    db.x("UPDATE jobs SET status='error', message='Interrupted (app was closed)', finished_at=coalesce(finished_at, ?) "
+         "WHERE status IN ('running','paused')", (db.now(),))
     while True:
         try:
             j = db.q("SELECT * FROM jobs WHERE status='queued' ORDER BY id LIMIT 1", one=True)

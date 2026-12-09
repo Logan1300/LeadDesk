@@ -426,8 +426,8 @@ routes.home = async () => {
         ${ic('laptop')}</div>
       ${j ? `<div class="job"><div class="row"><div class="grow what ell">${esc(j.summary)}</div><a href="#/job/${j.id}" style="color:inherit;opacity:.8" class="small">Details</a></div>
         <div class="bar"><i style="width:${pct ?? 5}%"></i></div>
-        <div class="meta">${esc(j.message || 'Working…')}${pct != null ? ` · ${j.progress}/${j.total} searches (${pct}%)` : ''} · ${fmtN(j.added)} new so far</div>
-        <div class="row" style="margin-top:8px;gap:8px"><a class="btn sm grow" href="#/leads?session=${j.id}">See its leads</a><button class="btn sm red grow" id="h-stop" data-j="${j.id}">Stop</button></div>
+        <div class="meta">${esc(j.message || 'Working…')}${pct != null ? ` · ${j.progress}/${j.total}${j.type === 'scrape' ? ' searches' : ''} (${pct}%)` : ''}${j.type === 'scrape' ? ` · ${fmtN(j.added)} new so far` : ''}</div>
+        ${j.type === 'scrape' ? `<div class="row" style="margin-top:8px;gap:8px"><a class="btn sm grow" href="#/leads?session=${j.id}">See its leads</a><button class="btn sm red grow" id="h-stop" data-j="${j.id}">Stop</button></div>` : ''}
         ${j.status === 'paused' ? `<div class="needs">✋ A website is asking “are you human?”. Solve it in the browser window on the laptop.</div>` : ''}</div>`
       : `<div class="job meta">${s.queued ? `${s.queued} search${s.queued > 1 ? 'es' : ''} waiting to start.` : `No search running. ${fmtN(s.total_leads)} leads in your list.`}</div>`}
       ${b && !b.plugged && b.percent <= 25 ? `<div class="needs">🔋 Battery ${b.percent}% — plug the laptop in to keep LeadDesk reachable.</div>` : ''}
@@ -753,7 +753,7 @@ routes.find = async () => {
     let st; try { st = await api('/api/m/status', { quiet: true, cache: false }); } catch (e) { return; }
     const j = st.job, box = $('#f-live'); if (!box) return;
     const pct = j && j.total ? Math.round(j.progress / j.total * 100) : 0;
-    paint(box, j ? `<div class="card" style="margin-bottom:10px"><div class="row"><div class="grow"><b>Running now</b><div class="small muted ell">${esc(j.summary)}</div></div><a class="small" href="#/job/${j.id}">Details</a></div>
+    paint(box, j && j.type === 'scrape' ? `<div class="card" style="margin-bottom:10px"><div class="row"><div class="grow"><b>Running now</b><div class="small muted ell">${esc(j.summary)}</div></div><a class="small" href="#/job/${j.id}">Details</a></div>
       <div class="bar" style="margin-top:8px"><i style="width:${Math.max(4, pct)}%"></i></div>
       <div class="small muted" style="margin-top:4px">${esc(j.message || 'Working…')} · ${j.progress}/${j.total} (${pct}%) · ${fmtN(j.added)} new</div>
       <div class="row" style="margin-top:8px;gap:8px"><a class="btn sm grow" href="#/leads?session=${j.id}">See its leads</a><button class="btn sm red grow" id="fl-stop">Stop</button></div></div>`
