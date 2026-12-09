@@ -36,12 +36,27 @@ function toast(msg, isErr) {
   const t = document.createElement('div'); t.className = 'toast' + (isErr ? ' err' : ''); t.textContent = msg;
   $('#toasts').appendChild(t); setTimeout(() => t.remove(), isErr ? 6000 : 3200);
 }
+// Apple pattern: small, expected deletions happen at once with an Undo button instead of an "Are you sure?" box.
+// The real delete is sent after 6 seconds (or straight away if the page is closed); Undo cancels it.
+const PENDING_DEL = new Map();
+function undoable(msg, key, url, el, after) {
+  if (el) el.hidden = true;
+  const t = document.createElement('div'); t.className = 'toast undo'; t.setAttribute('role', 'status');
+  t.innerHTML = `<span>${esc(msg)}</span><button class="btn sm">Undo</button>`;
+  const commit = async () => { if (!PENDING_DEL.has(key)) return; PENDING_DEL.delete(key); t.remove(); await api(url, { method: 'DELETE' }); after && after(); };
+  PENDING_DEL.set(key, url); const timer = setTimeout(commit, 6000);
+  $('button', t).onclick = () => { clearTimeout(timer); PENDING_DEL.delete(key); t.remove(); if (el) { el.hidden = false; $('button, input', el) && $('button, input', el).focus(); } };
+  $('#toasts').appendChild(t);
+}
+addEventListener('pagehide', () => { for (const url of PENDING_DEL.values()) fetch(url, { method: 'DELETE', keepalive: true }); PENDING_DEL.clear(); });
+const hidePending = root => $$('[data-del],[data-deltask]', root).forEach(b => { if (PENDING_DEL.has('task' + (b.dataset.del || b.dataset.deltask))) { const r = b.closest('tr, .contact-line'); if (r) r.hidden = true; } });
 function modal(title, body, buttons = [], wide) {
   const bg = document.createElement('div'); bg.className = 'modal-bg';
-  bg.innerHTML = `<div class="modal" style="${wide ? 'width:min(980px,100%)' : ''}"><div class="mh"><h3>${title}</h3><button class="x">×</button></div>
+  const from = document.activeElement, tid = 'mh' + Math.random().toString(36).slice(2, 8);
+  bg.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="${tid}" style="${wide ? 'width:min(980px,100%)' : ''}"><div class="mh"><h3 id="${tid}">${title}</h3><button class="x" aria-label="Close">×</button></div>
     <div class="mb"></div><div class="mf"></div></div>`;
   const mb = $('.mb', bg); if (typeof body === 'string') mb.innerHTML = body; else mb.appendChild(body);
-  const close = () => bg.remove();
+  const close = () => { bg.remove(); if (from && from.focus && document.contains(from)) from.focus(); };
   $('.x', bg).onclick = close;
   bg.addEventListener('mousedown', e => { if (e.target === bg) close(); });
   for (const b of buttons) {
@@ -51,10 +66,14 @@ function modal(title, body, buttons = [], wide) {
   }
   if (!buttons.length) $('.mf', bg).remove();
   document.body.appendChild(bg);
+  // macOS dialogs: Return presses the default (filled) button unless typing in a text area; focus starts inside the dialog
+  const def = [...$$('.mf .btn', bg)].reverse().find(b => /\bpri\b|\bgreen\b|\bwa\b/.test(b.className));
+  bg.addEventListener('keydown', e => { if (e.key === 'Enter' && def && !e.isComposing && !(e.target.tagName === 'TEXTAREA') && !e.target.closest('.mb button, .mb a')) { e.preventDefault(); def.click(); } });
+  setTimeout(() => { const f = $('.mb input, .mb select, .mb textarea', bg) || def || $('.x', bg); f && f.focus(); }, 30);
   return bg;
 }
 const confirmBox = (msg, label = 'Confirm', cls = 'pri') => new Promise(res => {
-  modal('Please confirm', `<p>${msg}</p>`, [{ label: 'Cancel', onClick: () => res(false) }, { label, cls, onClick: () => res(true) }]);
+  modal('Please Confirm', `<p>${msg}</p>`, [{ label: 'Cancel', onClick: () => res(false) }, { label, cls, onClick: () => res(true) }]);
 });
 S.adv = (() => { try { return localStorage.getItem('ld_adv') === '1'; } catch (e) { return false; } })();
 function setAdv(on) { S.adv = !!on; try { localStorage.setItem('ld_adv', on ? '1' : '0'); } catch (e) { } }
@@ -84,7 +103,7 @@ function fullAddress(l) {
 const stageOptions = cur => S.meta.stages.map(s => opt(s, s, cur)).join('');
 const segOptions = (cur, blank) => (blank ? opt('', blank, cur) : '') + S.meta.segments.map(s => opt(s.key, s.label, cur)).join('');
 // where a lead is in the call plan: "Try 3 of 6 · due Thu", "Resting till …", "Stopped — no answer after 7 tries"
-const PLAN_COLOR = { new: 'var(--ink2, #666)', trying: 'var(--amber)', resting: '#7a6a55', stopped: 'var(--red)', talking: 'var(--green)', closed: '' };
+const PLAN_COLOR = { new: 'var(--ink2, #666)', trying: 'var(--amber)', resting: 'var(--label-2)', stopped: 'var(--red)', talking: 'var(--green)', closed: '' };
 function planBadge(l, small) {
   const p = l.plan; if (!p || !p.label) return '';
   const icon = { new: '○', trying: '↻', resting: '⏸', stopped: '■', talking: '●' }[p.code] || '';
@@ -123,7 +142,7 @@ async function refreshBadges() {
 routes.dashboard = async () => {
   const m = $('#main');
   m.innerHTML = `<div class="page-h"><h1>Dashboard</h1><span class="sub">${new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</span>
-    <div class="right"><a class="btn" href="#/find">⌕ Find leads</a><a class="btn pri" href="#/call">☏ Start calling</a></div></div><div id="dash">Loading…</div>`;
+    <div class="right"><a class="btn" href="#/find"><i class="ico ico-search"></i> Find Leads</a><a class="btn pri" href="#/call"><i class="ico ico-phone"></i> Start Calling</a></div></div><div id="dash">Loading…</div>`;
   const d = await api('/api/dashboard');
   const stage = Object.fromEntries(d.by_stage.map(x => [x.k, x]));
   const grade = Object.fromEntries(d.by_grade.map(x => [x.k, x.n]));
@@ -142,19 +161,19 @@ routes.dashboard = async () => {
     <div class="card kpi"><div class="l">Open pipeline · Won</div><div class="v">${fmtRs(d.pipeline_value)}</div><div class="d muted">Won ${fmtRs(d.won_value)} · ${fmtN(d.monthly_kg_won)} kg/month</div></div>
   </div>
   <div class="grid g-side" style="margin-top:14px">
-    <div class="card"><h3>Last 14 days <small><span style="color:var(--accent2)">■</span> calls &nbsp;<span style="color:#3b82f6">■</span> emails &nbsp;<span style="color:#a8a29e">■</span> new leads</small></h3>${dailyChart(d.daily)}</div>
-    <div class="card"><h3>Pipeline</h3>${hbars(S.meta.stages.map(s => ({ label: s, n: (stage[s] || {}).n || 0, color: s === 'Won' ? '#15803d' : s === 'Lost' ? '#b91c1c' : null })))}</div>
+    <div class="card"><h3>Last 14 Days <small><span aria-hidden="true" style="color:var(--accent2)">■</span> calls &nbsp;<span aria-hidden="true" style="color:var(--blue)">■</span> emails &nbsp;<span aria-hidden="true" style="color:var(--label-3)">■</span> new leads</small></h3>${dailyChart(d.daily)}</div>
+    <div class="card"><h3>Pipeline</h3>${hbars(S.meta.stages.map(s => ({ label: s, n: (stage[s] || {}).n || 0, color: s === 'Won' ? 'var(--green-v)' : s === 'Lost' ? 'var(--red-v)' : null })))}</div>
   </div>
   <div class="grid g3" style="margin-top:14px">
-    <div class="card"><h3>Lead quality</h3>${hbars(['A', 'B', 'C', 'D'].map(g => ({ label: 'Grade ' + g + (g === 'A' ? ' (call first)' : ''), n: grade[g] || 0, color: { A: '#15803d', B: '#65a30d', C: '#d97706', D: '#a8a29e' }[g] })))}</div>
-    <div class="card"><h3>By segment</h3>${hbars(d.by_segment.slice(0, 8).map(x => ({ label: seg(x.k), n: x.n })))}</div>
-    <div class="card"><h3>By source</h3>${hbars(d.by_source.map(x => ({ label: srcLabel(x.k), n: x.n })))}${d.by_country.length > 1 ? `<h3 style="margin-top:14px">Countries</h3>${hbars(d.by_country.slice(0, 6).map(x => ({ label: x.k, n: x.n })))}` : ''}<h3 style="margin-top:14px">Top cities</h3>${hbars(d.by_city.slice(0, 6).map(x => ({ label: x.k, n: x.n })))}</div>
+    <div class="card"><h3>Lead Quality</h3>${hbars(['A', 'B', 'C', 'D'].map(g => ({ label: 'Grade ' + g + (g === 'A' ? ' (call first)' : ''), n: grade[g] || 0, color: { A: 'var(--green-v)', B: 'var(--blue-v)', C: 'var(--orange-v)', D: 'var(--label-3)' }[g] })))}</div>
+    <div class="card"><h3>By Segment</h3>${hbars(d.by_segment.slice(0, 8).map(x => ({ label: seg(x.k), n: x.n })))}</div>
+    <div class="card"><h3>By Source</h3>${hbars(d.by_source.map(x => ({ label: srcLabel(x.k), n: x.n })))}${d.by_country.length > 1 ? `<h3 style="margin-top:14px">Countries</h3>${hbars(d.by_country.slice(0, 6).map(x => ({ label: x.k, n: x.n })))}` : ''}<h3 style="margin-top:14px">Top Cities</h3>${hbars(d.by_city.slice(0, 6).map(x => ({ label: x.k, n: x.n })))}</div>
   </div>
   <div class="grid g2" style="margin-top:14px">
-    <div class="card"><h3>Hottest leads to work next <small>highest score, not yet won/lost</small></h3>
+    <div class="card"><h3>Hottest Leads to Work Next <small>highest score, not yet won/lost</small></h3>
       ${d.hot.length ? `<table class="tbl">${d.hot.map(l => `<tr><td>${scoreBar(l)}</td><td><span class="nm" data-lead="${l.id}">${esc(l.name)}</span><div class="sub">${esc(seg(l.segment))} · ${esc(l.city || '')}</div></td><td>${stageChip(l.stage)}</td></tr>`).join('')}</table>` : '<div class="empty">No leads yet</div>'}
     </div>
-    <div class="card"><h3>Call outcomes · last 30 days</h3>
+    <div class="card"><h3>Call Outcomes · Last 30 Days</h3>
       ${d.call_outcomes_30d.length ? hbars(d.call_outcomes_30d.map(x => ({ label: (S.meta.outcomes.find(o => o.key === x.k) || {}).label || x.k, n: x.n }))) : '<div class="empty">Log calls in Call mode to see this</div>'}
       <hr><div class="row small"><span>Email sending:</span>${d.sending_enabled ? '<span class="badge" style="background:var(--greenbg);color:var(--green)">ON</span>' : '<span class="badge">paused</span>'}
       <span class="muted">${d.active_enrollments} lead(s) in active sequences</span><a class="spacer"></a><a href="#/email">Manage →</a></div>
@@ -166,11 +185,11 @@ function dailyChart(days) {
   const max = Math.max(4, ...days.map(d => Math.max(d.calls, d.emails, d.leads)));
   const y = v => H - 20 - (v / max) * (H - 36);
   let s = `<svg class="svgchart" viewBox="0 0 ${W} ${H}" width="100%" preserveAspectRatio="none" style="height:180px">`;
-  for (let i = 0; i <= 2; i++) { const v = Math.round(max * i / 2); s += `<line x1="${pad}" x2="${W - 4}" y1="${y(v)}" y2="${y(v)}" stroke="#eee7de"/><text x="2" y="${y(v) + 3}">${v}</text>`; }
+  for (let i = 0; i <= 2; i++) { const v = Math.round(max * i / 2); s += `<line x1="${pad}" x2="${W - 4}" y1="${y(v)}" y2="${y(v)}" style="stroke:var(--separator)"/><text x="2" y="${y(v) + 3}">${v}</text>`; }
   days.forEach((d, i) => {
     const x = pad + i * bw + 3, w = (bw - 6) / 3;
-    [[d.calls, '#ea7a2c'], [d.emails, '#3b82f6'], [d.leads, '#a8a29e']].forEach(([v, c], k) => {
-      s += `<rect x="${x + k * w}" y="${y(v)}" width="${w - 1}" height="${H - 20 - y(v)}" rx="2" fill="${c}"><title>${d.day}: ${v}</title></rect>`;
+    [[d.calls, 'var(--accent)'], [d.emails, 'var(--blue)'], [d.leads, 'var(--label-3)']].forEach(([v, c], k) => {
+      s += `<rect x="${x + k * w}" y="${y(v)}" width="${w - 1}" height="${H - 20 - y(v)}" rx="2" style="fill:${c}"><title>${d.day}: ${v}</title></rect>`;
     });
     if (i % 2 === 0) s += `<text x="${x}" y="${H - 6}">${d.day.slice(8)}/${d.day.slice(5, 7)}</text>`;
   });
@@ -195,12 +214,12 @@ routes.find = async () => {
   const st = (await api('/api/settings')).scraper || {};
   if (!F.defaultsLoaded) { F.xMax = st.crosscheck_max || 40; F.xIM = st.crosscheck_indiamart !== false; F.xJD = !!st.crosscheck_justdial; F.defaultsLoaded = true; }
   const bt = (await api('/api/dashboard', { quiet: true })).browser_ok;
-  m.innerHTML = `<div class="page-h"><h1>Find leads</h1><span class="sub">Google Maps is the main search engine. Indian B2B directories are used to verify and score.</span></div>
-  ${bt ? '' : `<div class="notice info row"><span><b>First time?</b> Check that LeadDesk can open its search browser on this laptop (takes ~20 seconds).</span><span class="spacer"></span><button class="btn sm pri" id="f-bt">Test browser</button></div>`}
+  m.innerHTML = `<div class="page-h"><h1>Find Leads</h1><span class="sub">Google Maps is the main search engine. Indian B2B directories are used to verify and score.</span></div>
+  ${bt ? '' : `<div class="notice info row"><span><b>First time?</b> Check that LeadDesk can open its search browser on this laptop (takes ~20 seconds).</span><span class="spacer"></span><button class="btn sm pri" id="f-bt">Test Browser</button></div>`}
   <div class="grid g-side">
     <div>
       <div class="card"><h3>1 · Market</h3>
-        <div class="row"><div class="chips" id="f-mkt"><span class="chip" data-m="india">🇮🇳 India</span><span class="chip" data-m="global">🌍 Global (exports)</span></div>
+        <div class="row"><div class="chips" id="f-mkt"><span class="chip" data-m="india">India</span><span class="chip" data-m="global">Global (exports)</span></div>
         <span id="f-countrybox" class="row"><span class="small muted">Country</span><select id="f-country"></select></span></div>
         <div id="f-mktnote" class="small muted" style="margin-top:8px"></div></div>
       <div class="card" style="margin-top:12px"><h3>2 · Where to search</h3>
@@ -209,23 +228,23 @@ routes.find = async () => {
       <div class="card" style="margin-top:12px"><h3>3 · What to search <small id="kwcount"></small></h3>
         <div class="row" style="margin-bottom:10px"><span class="small muted">Show:</span>
           <select id="f-prio">${opt('1', 'Top keywords only', F.prio)}${opt('2', 'Top + good', F.prio)}${opt('3', 'All keywords', F.prio)}</select>
-          <span class="spacer"></span><button class="btn sm" id="kw-all">Select all shown</button><button class="btn sm" id="kw-none">Clear</button><button class="btn sm" id="kw-top">Pick top 10 not yet searched</button><a class="btn sm ghost" href="#/keywords">Manage →</a></div>
+          <span class="spacer"></span><button class="btn sm" id="kw-all">Select All Shown</button><button class="btn sm" id="kw-none">Clear</button><button class="btn sm" id="kw-top">Pick Top 10 Not Yet Searched</button><a class="btn sm ghost" href="#/keywords">Manage →</a></div>
         <div id="f-kw"></div>
-        <div class="row" style="margin-top:8px"><input type="text" id="f-kwadd" placeholder="Missing a keyword? Type it, e.g. 'hing bulk buyer'" style="flex:1"><select id="f-kwseg" style="max-width:220px">${segOptions('other')}</select><button class="btn sm" id="f-kwaddb">+ Add &amp; select</button></div>
+        <div class="row" style="margin-top:8px"><input type="text" id="f-kwadd" placeholder="Missing a keyword? Type it, e.g. 'hing bulk buyer'" style="flex:1"><select id="f-kwseg" style="max-width:220px">${segOptions('other')}</select><button class="btn sm" id="f-kwaddb"><i class="ico ico-plus"></i> Add &amp; Select</button></div>
       </div>
       <div class="card" style="margin-top:12px"><h3>4 · Which cities <small id="citycount"></small></h3>
         <div class="row" style="margin-bottom:8px"><span id="f-statebox" class="row"><span class="small muted">Show</span><select id="f-state" style="max-width:260px"></select></span>
         <label class="check" id="f-allcbox"><input type="checkbox" id="f-allc" ${F.allCities ? 'checked' : ''}> show all, not just top cities</label><span class="spacer"></span>
-        <button class="btn sm" id="c-none">Clear all</button><span id="c-presets"></span><a class="btn sm ghost" href="#/keywords/cities">Manage →</a></div>
+        <button class="btn sm" id="c-none">Clear All</button><span id="c-presets"></span><a class="btn sm ghost" href="#/keywords/cities">Manage →</a></div>
         <div id="f-statebar"></div>
         <div class="chips" id="f-city"></div>
-        <div class="row" style="margin-top:8px"><input type="text" id="f-cityadd" placeholder="Missing a city or area? e.g. 'Kirti Nagar, Delhi' or 'Leicester'" style="flex:1"><button class="btn sm" id="f-cityaddb">+ Add &amp; select</button></div>
+        <div class="row" style="margin-top:8px"><input type="text" id="f-cityadd" placeholder="Missing a city or area? e.g. 'Kirti Nagar, Delhi' or 'Leicester'" style="flex:1"><button class="btn sm" id="f-cityaddb"><i class="ico ico-plus"></i> Add &amp; Select</button></div>
       </div>
       <div class="card" style="margin-top:12px">
         <label class="check" style="display:block;margin-bottom:12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px"><input type="checkbox" id="f-dry" ${F.dry ? 'checked' : ''}> <b>Keep going until good leads run out</b>
           <div class="small muted" style="margin:4px 0 0 22px">Searches every city you picked, biggest first, and stops by itself after 25 searches in a row bring no new A, B or C lead.
           A keyword that finds nothing good in its first 8 places is dropped. Best with a whole state and whole buyer types (“select all”).</div></label>
-        <div class="row"><div id="f-est" class="muted"></div><span class="spacer"></span><button class="btn pri lg" id="f-go">▶ Start search</button></div>
+        <div class="row"><div id="f-est" class="muted"></div><span class="spacer"></span><button class="btn pri lg" id="f-go"><i class="ico ico-play"></i> Start Search</button></div>
         <details class="adv" ${S.adv ? 'open' : ''}><summary>Options <span class="muted" style="font-weight:400" id="f-optsum"></span></summary><div style="margin-top:8px">
         <label class="check"><input type="checkbox" id="f-enrich" ${F.enrich ? 'checked' : ''}> Visit their websites for emails, mobiles &amp; WhatsApp</label><br>
         <div id="f-xbox" style="margin-top:6px"><label class="check"><input type="checkbox" id="f-xim" ${F.xIM ? 'checked' : ''}> Cross-check B2B leads on <b>IndiaMART</b> — adds GST, TrustSEAL, business type, IndiaMART rating</label><br>
@@ -236,8 +255,8 @@ routes.find = async () => {
       </div>
     </div>
     <div>
-      <div class="card"><h3>Search jobs</h3><div id="jobs"></div></div>
-      <div class="card" style="margin-top:12px"><h3>Live log <small id="joblabel"></small></h3><div class="log" id="joblog">Pick a job to see what it is doing.</div></div>
+      <div class="card"><h3>Search Jobs</h3><div id="jobs"></div></div>
+      <div class="card" style="margin-top:12px"><h3>Live Log <small id="joblabel"></small></h3><div class="log" id="joblog">Pick a job to see what it is doing.</div></div>
     </div>
   </div>`;
   const countries = [...new Set(S.allCities.filter(c => c.country !== 'India').map(c => c.country))].sort();
@@ -249,7 +268,7 @@ routes.find = async () => {
     $('#f-xbox').style.display = F.market === 'india' ? '' : 'none';
     $('#f-mktnote').innerHTML = F.market === 'india' ? 'Searches Indian cities. Leads get Indian phone formats, GST, and IndiaMART/JustDial cross-checks.'
       : '<b>Tip for exports:</b> start with <i>Importers &amp; food distributors</i> — one importer supplies hundreds of shops. Shops, restaurants and temples abroad usually buy through them, so ask them who their supplier is.';
-    $('#c-presets').innerHTML = F.market === 'india' ? '<button class="btn sm" data-p="ncr">Delhi NCR</button> <button class="btn sm" data-p="hubs">Spice &amp; namkeen hubs</button> <button class="btn sm" data-p="mandis">Wholesale markets</button>'
+    $('#c-presets').innerHTML = F.market === 'india' ? '<button class="btn sm" data-p="ncr">Delhi NCR</button> <button class="btn sm" data-p="hubs">Spice &amp; Namkeen Hubs</button> <button class="btn sm" data-p="mandis">Wholesale Markets</button>'
       : '<button class="btn sm" data-p="gulf">Gulf</button> <button class="btn sm" data-p="uk">UK</button> <button class="btn sm" data-p="na">USA + Canada</button> <button class="btn sm" data-p="sea">SE Asia + Oz</button> <button class="btn sm" data-p="africa">Africa</button>';
     $$('#c-presets [data-p]').forEach(b => b.onclick = () => preset(b.dataset.p));
   };
@@ -314,7 +333,7 @@ routes.find = async () => {
       const rows = stateRows(F.state), n = rows.length, on = rows.filter(c => F.places.has(placeKey({ city: c.name, country: c.country }))).length;
       const big = rows.filter(c => c.tier <= 2).length;
       $('#f-statebar').innerHTML = `<div class="notice info row" style="margin-bottom:8px"><span><b>${esc(F.state)}</b>: ${n} cities &amp; district towns, biggest first · ${on} selected</span><span class="spacer"></span>
-        <button class="btn sm pri" data-st="all">Select all ${n}</button>${big && big < n ? `<button class="btn sm" data-st="big">Only the ${big} big cities</button>` : ''}<button class="btn sm" data-st="top25">Top 25</button>${on ? '<button class="btn sm" data-st="none">Clear this state</button>' : ''}</div>`;
+        <button class="btn sm pri" data-st="all">Select All ${n}</button>${big && big < n ? `<button class="btn sm" data-st="big">Only the ${big} big cities</button>` : ''}<button class="btn sm" data-st="top25">Top 25</button>${on ? '<button class="btn sm" data-st="none">Clear This State</button>' : ''}</div>`;
       $$('#f-statebar [data-st]').forEach(b => b.onclick = () => {
         const a = b.dataset.st;
         rows.forEach(c => F.places.delete(placeKey({ city: c.name, country: c.country })));
@@ -414,7 +433,7 @@ async function loadJobs() {
   box.innerHTML = rows.length ? rows.slice(0, 12).map(j => {
     const p = j.params || {}; const pct = j.total ? Math.round(j.progress / j.total * 100) : (j.status === 'done' ? 100 : 0);
     const nPl = (p.places || p.cities || []).length || 1;
-    const title = j.type === 'scrape' ? `${(p.keywords || []).length} keyword(s) × ${nPl} place(s)${p.market === 'global' ? ' 🌍' : ''} · ${(p.sources || []).map(srcLabel).join(', ')}` : j.type === 'enrich' ? `Enrich ${(p.ids || []).length || ''} lead(s) from websites` : j.type === 'browsertest' ? 'Browser test' : j.type === 'crosscheck' ? `Cross-check ${(p.ids || []).length} lead(s) on IndiaMART${(p.options || {}).crosscheck_justdial ? ' + JustDial' : ''}` : 'Rescore leads';
+    const title = j.type === 'scrape' ? `${(p.keywords || []).length} keyword(s) × ${nPl} place(s)${p.market === 'global' ? ' · Outside India' : ''} · ${(p.sources || []).map(srcLabel).join(', ')}` : j.type === 'enrich' ? `Enrich ${(p.ids || []).length || ''} lead(s) from websites` : j.type === 'browsertest' ? 'Browser test' : j.type === 'crosscheck' ? `Cross-check ${(p.ids || []).length} lead(s) on IndiaMART${(p.options || {}).crosscheck_justdial ? ' + JustDial' : ''}` : 'Rescore leads';
     const color = { running: 'var(--accent)', paused: 'var(--amber)', done: 'var(--green)', error: 'var(--red)', cancelled: 'var(--ink3)', queued: 'var(--blue)' }[j.status];
     return `<div class="job ${S.jobSel === j.id ? 'on' : ''}" data-id="${j.id}"><div class="row"><span class="t">#${j.id} ${esc(title)}</span><span class="spacer"></span><b class="small" style="color:${color}">${j.status}</b></div>
       <div class="progress" style="margin:6px 0"><i style="width:${pct}%"></i></div>
@@ -441,7 +460,7 @@ routes.leads = async (preset) => {
   if (preset) { const p = new URLSearchParams(preset); S.lq = { sort: 'score', dir: 'desc', page: 1, per_page: 50, dnc: '0' }; p.forEach((v, k) => S.lq[k] = v); }
   const m = $('#main');
   m.innerHTML = `<div class="page-h"><h1>Leads</h1><span class="sub" id="l-total"></span>
-    <div class="right"><button class="btn" id="l-dup">Find duplicates</button><button class="btn" id="l-exp">⇩ Export</button><button class="btn" id="l-cs" title="Printable PDF lists for your sales team, by category">🖨 Call sheets</button><button class="btn pri" id="l-add">+ Add lead</button></div></div>
+    <div class="right"><button class="btn" id="l-dup">Find Duplicates</button><button class="btn" id="l-exp"><i class="ico ico-download"></i> Export</button><button class="btn" id="l-cs" title="Printable PDF lists for your sales team, by category"><i class="ico ico-print"></i> Call Sheets</button><button class="btn pri" id="l-add"><i class="ico ico-plus"></i> Add Lead</button></div></div>
   <div class="filters ${S.moreFilters || hiddenFilterCount() ? '' : 'collapsed'}" id="l-filters">
     <input type="search" id="q-search" placeholder="Search name, phone, email, city, tag…" style="width:260px" value="${esc(S.lq.search || '')}">
     <select id="q-stage"><option value="">All stages</option>${stageOptions(S.lq.stage)}</select>
@@ -506,14 +525,14 @@ async function loadLeads() {
   <tbody>${r.rows.map(l => `<tr class="${S.sel.has(l.id) ? 'sel' : ''}">
     <td><input type="checkbox" data-sel="${l.id}" ${S.sel.has(l.id) ? 'checked' : ''}></td>
     <td><span class="star ${l.starred ? 'on' : ''}" data-star="${l.id}">★</span> <span class="nm" data-lead="${l.id}">${esc(l.name)}</span>
-      <div class="sub">${esc(seg(l.segment))}${l.category ? ' · ' + esc(l.category) : ''}${l.tags ? ' · 🏷 ' + esc(l.tags) : ''}</div></td>
+      <div class="sub">${esc(seg(l.segment))}${l.category ? ' · ' + esc(l.category) : ''}${l.tags ? ' · #' + esc(l.tags).replace(/,\s*/g, ' #') : ''}</div></td>
     <td>${scoreBar(l)}</td><td class="small" style="white-space:nowrap">${stars(l.rating, l.reviews)}</td><td>${stageChip(l.stage)}</td>
     <td>${esc(l.city || '')}<div class="sub">${esc(l.country && l.country !== 'India' ? l.country : (l.state || ''))}</div></td>
-    <td class="small">${l.phone ? `<a href="tel:${esc(l.phone)}">${esc(l.phone_display)}</a>${l.phone_type === 'mobile' ? ' <span title="mobile">📱</span>' : ''}` : '<span class="muted">no phone</span>'}
-      <div style="max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${l.email ? `<span class="${l.email_status === 'bounced' ? 'muted' : ''}" title="${esc(l.email)} (${esc(l.email_status)})">✉ ${esc(l.email)}</span>` : (l.website ? `<span class="muted">🌐 ${esc(l.domain || '')}</span>` : '')}</div></td>
+    <td class="small">${l.phone ? `<a href="tel:${esc(l.phone)}">${esc(l.phone_display)}</a>${l.phone_type === 'mobile' ? ' <span title="mobile"><i class="ico ico-phone"></i> </span>' : ''}` : '<span class="muted">no phone</span>'}
+      <div style="max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${l.email ? `<span class="${l.email_status === 'bounced' ? 'muted' : ''}" title="${esc(l.email)} (${esc(l.email_status)})"><i class="ico ico-mail"></i> ${esc(l.email)}</span>` : (l.website ? `<span class="muted"><i class="ico ico-globe"></i> ${esc(l.domain || '')}</span>` : '')}</div></td>
     <td class="small" style="white-space:nowrap">${l.next_followup_at ? `<span style="color:${dt(l.next_followup_at) < new Date() ? 'var(--red);font-weight:600' : 'inherit'}">◷ ${fmtDate(l.next_followup_at)}</span>` : ''}
       <div>${planBadge(l, true) || `<span class="muted">${l.last_contacted_at ? 'contacted ' + ago(l.last_contacted_at) : 'not contacted yet'}</span>`}</div></td></tr>`).join('')}</tbody>`;
-  if (!r.rows.length) $('#l-tbl').innerHTML += `<tr><td colspan="8"><div class="empty">No leads match. <a href="#/find">Find leads</a> or <a href="#/import">import a list</a>.</div></td></tr>`;
+  if (!r.rows.length) $('#l-tbl').innerHTML += `<tr><td colspan="8"><div class="empty">${S.lq.search ? `<b>No Results for “${esc(S.lq.search)}”</b>Check the spelling or try a new search.` : `<b>No Leads Match</b><a href="#/find">Find leads</a> or <a href="#/import">import a list</a>.`}</div></td></tr>`;
   $$('#l-tbl th.sort').forEach(th => th.onclick = () => { const k = th.dataset.s; S.lq.dir = S.lq.sort === k && S.lq.dir === 'desc' ? 'asc' : 'desc'; S.lq.sort = k; loadLeads(); });
   $$('#l-tbl tbody tr').forEach(tr => tr.onclick = e => {
     if (e.target.closest('input, a, .star, button, select, [data-lead]')) return;
@@ -523,7 +542,7 @@ async function loadLeads() {
   $('#selall').onchange = e => { r.rows.forEach(l => e.target.checked ? S.sel.add(l.id) : S.sel.delete(l.id)); loadLeads(); };
   $$('[data-star]').forEach(s => s.onclick = async () => { const on = !s.classList.contains('on'); await api(`/api/leads/${s.dataset.star}`, { method: 'PATCH', body: { starred: on ? 1 : 0 } }); s.classList.toggle('on', on); });
   const pages = Math.ceil(r.total / r.per_page);
-  $('#l-pager').innerHTML = pages > 1 ? `<button class="btn sm" ${r.page <= 1 ? 'disabled' : ''} id="pg-prev">← Prev</button><span>Page ${r.page} of ${pages}</span><button class="btn sm" ${r.page >= pages ? 'disabled' : ''} id="pg-next">Next →</button>
+  $('#l-pager').innerHTML = pages > 1 ? `<button class="btn sm" ${r.page <= 1 ? 'disabled' : ''} id="pg-prev"><i class="ico ico-back"></i> Prev</button><span>Page ${r.page} of ${pages}</span><button class="btn sm" ${r.page >= pages ? 'disabled' : ''} id="pg-next">Next →</button>
     <select id="pg-per">${[50, 100, 250, 500].map(n => opt(n, n + ' per page', r.per_page)).join('')}</select>` : '';
   if (pages > 1) { $('#pg-prev').onclick = () => { S.lq.page--; loadLeads(); }; $('#pg-next').onclick = () => { S.lq.page++; loadLeads(); }; $('#pg-per').onchange = e => { S.lq.per_page = +e.target.value; S.lq.page = 1; loadLeads(); }; }
   renderBulk(r.total);
@@ -533,11 +552,11 @@ function renderBulk(total) {
   if (!n) { b.innerHTML = ''; return; }
   b.innerHTML = `<div class="bulkbar"><b>${n} selected</b>
     <select id="b-stage" class="btn sm"><option value="">Move to stage…</option>${stageOptions('')}</select>
-    <button class="btn sm" data-b="call">☏ Call these</button><button class="btn sm" data-b="enroll">✉ Add to email sequence</button>
-    <button class="btn sm" data-b="tag">🏷 Tag</button><select id="b-seg" class="btn sm"><option value="">Set segment…</option>${segOptions('')}</select>
-    <button class="btn sm" data-b="enrich">⟳ Enrich</button><button class="btn sm" data-b="xcheck" title="Look these up on IndiaMART (and JustDial) for GST, TrustSEAL, ratings">✓ Cross-check</button><button class="btn sm" data-b="export">⇩ Export</button><button class="btn sm" data-b="callsheet">🖨 Call sheet</button>
-    ${n >= 2 ? '<button class="btn sm" data-b="merge">⧉ Merge</button>' : ''}<button class="btn sm" data-b="dnc">⊘ Do not contact</button><button class="btn sm" data-b="delete">🗑 Delete</button>
-    <span class="spacer"></span><a style="color:#ffd7b8;cursor:pointer" data-b="all">Select all ${fmtN(total)} matching</a><a style="color:#ccc;cursor:pointer" data-b="none">Clear</a></div>`;
+    <button class="btn sm" data-b="call"><i class="ico ico-phone"></i> Call These</button><button class="btn sm" data-b="enroll"><i class="ico ico-mail"></i> Add to Email Sequence</button>
+    <button class="btn sm" data-b="tag"><i class="ico ico-tag"></i> Tag</button><select id="b-seg" class="btn sm"><option value="">Set segment…</option>${segOptions('')}</select>
+    <button class="btn sm" data-b="enrich"><i class="ico ico-refresh"></i> Enrich</button><button class="btn sm" data-b="xcheck" title="Look these up on IndiaMART (and JustDial) for GST, TrustSEAL, ratings"><i class="ico ico-check"></i> Cross-Check</button><button class="btn sm" data-b="export"><i class="ico ico-download"></i> Export</button><button class="btn sm" data-b="callsheet"><i class="ico ico-print"></i> Call Sheet</button>
+    ${n >= 2 ? '<button class="btn sm" data-b="merge"><i class="ico ico-merge"></i> Merge</button>' : ''}<button class="btn sm" data-b="dnc"><i class="ico ico-block"></i> Do Not Contact</button><button class="btn sm" data-b="delete"><i class="ico ico-trash"></i> Delete</button>
+    <span class="spacer"></span><a style="cursor:pointer" data-b="all">Select all ${fmtN(total)} matching</a><a style="color:var(--label-2);cursor:pointer" data-b="none">Clear</a></div>`;
   const ids = () => [...S.sel];
   const done = (msg) => { toast(msg); S.sel.clear(); loadLeads(); };
   $('#b-stage').onchange = async e => { if (!e.target.value) return; await api('/api/leads/bulk', { body: { ids: ids(), action: 'stage', value: e.target.value } }); done('Stage updated'); };
@@ -551,8 +570,8 @@ function renderBulk(total) {
     else if (a === 'callsheet') { callSheetDialog(ids()); }
     else if (a === 'enrich') { const r = await api('/api/leads/bulk', { body: { ids: ids(), action: 'enrich' } }); done(`Enriching ${r.count} lead(s) in the background — see Find leads → jobs`); }
     else if (a === 'xcheck') {
-      modal('Cross-check on Indian directories', `<p>Look up the ${n} selected lead(s) on <b>IndiaMART</b> to add GST number, TrustSEAL, nature of business, contact person and IndiaMART rating. Leads outside India are skipped.</p><label class="check"><input type="checkbox" id="xc-jd"> Also check <b>JustDial</b> (adds a second rating &amp; review count)</label><p class="small muted">Runs in the browser window in the background — see Find leads → Search jobs.</p>`,
-        [{ label: 'Cancel' }, { label: 'Start cross-check', cls: 'pri', onClick: async bg => { await api('/api/leads/bulk', { body: { ids: ids(), action: 'crosscheck', value: $('#xc-jd', bg).checked } }); done('Cross-check started'); } }]);
+      modal('Cross-Check on Indian Directories', `<p>Look up the ${n} selected lead(s) on <b>IndiaMART</b> to add GST number, TrustSEAL, nature of business, contact person and IndiaMART rating. Leads outside India are skipped.</p><label class="check"><input type="checkbox" id="xc-jd"> Also check <b>JustDial</b> (adds a second rating &amp; review count)</label><p class="small muted">Runs in the browser window in the background — see Find leads → Search jobs.</p>`,
+        [{ label: 'Cancel' }, { label: 'Start Cross-Check', cls: 'pri', onClick: async bg => { await api('/api/leads/bulk', { body: { ids: ids(), action: 'crosscheck', value: $('#xc-jd', bg).checked } }); done('Cross-check started'); } }]);
     }
     else if (a === 'tag') { const v = prompt('Tag(s) to add, comma separated (e.g. "diwali-2026, hot")'); if (v) { await api('/api/leads/bulk', { body: { ids: ids(), action: 'tag', value: v } }); done('Tagged'); } }
     else if (a === 'dnc') { if (await confirmBox(`Mark ${n} lead(s) as do-not-contact? They will be removed from email sequences and call queues.`)) { await api('/api/leads/bulk', { body: { ids: ids(), action: 'dnc' } }); done('Marked do-not-contact'); } }
@@ -570,7 +589,7 @@ async function enrollModal(ids) {
     ${es.username && !es.sending_enabled ? '<div class="notice warn">Sending is paused. Switch it on in Email campaigns when you are ready.</div>' : ''}
     <div class="field"><label class="f">Sequence</label><select id="en-seq">${seqs.map(s => opt(s.id, s.name + (s.active ? '' : ' (paused)'))).join('')}</select></div>
     <p class="small muted">Leads without an email, on the do-not-contact list, with bounced emails, or already in this sequence are skipped automatically. Emails go out one at a time within your sending window and daily limit, and each lead's sequence stops as soon as they reply.</p>`,
-    [{ label: 'Cancel' }, { label: 'Add to sequence', cls: 'pri', onClick: async bg => { const r = await api('/api/leads/bulk', { body: { ids, action: 'enroll', value: $('#en-seq', bg).value } }); toast(`${r.added} added, ${r.skipped} skipped`); S.sel.clear(); if ($('#l-tbl')) loadLeads(); } }]);
+    [{ label: 'Cancel' }, { label: 'Add to Sequence', cls: 'pri', onClick: async bg => { const r = await api('/api/leads/bulk', { body: { ids, action: 'enroll', value: $('#en-seq', bg).value } }); toast(`${r.added} added, ${r.skipped} skipped`); S.sel.clear(); if ($('#l-tbl')) loadLeads(); } }]);
 }
 // ------------------------------------------------------------------ printable call sheets (PDF) for the sales team
 async function downloadSheet(qs) {
@@ -589,8 +608,8 @@ async function downloadSheet(qs) {
 }
 
 // =================================================================== CALL SHEETS (today's calls, results back in, call plan)
-const SHEET_RESULTS = [['int', 'Interested', '#1f7a3a'], ['sample', 'Wants sample / rates', '#1f7a3a'], ['cb', 'Call back', '#9a6400'],
-  ['na', 'No answer / busy', '#666'], ['ni', 'Not interested', '#b42318'], ['wn', 'Wrong number', '#b42318']];
+const SHEET_RESULTS = [['int', 'Interested', 'var(--green)'], ['sample', 'Wants sample / rates', 'var(--green)'], ['cb', 'Call back', 'var(--orange)'],
+  ['na', 'No answer / busy', 'var(--label-2)'], ['ni', 'Not interested', 'var(--red)'], ['wn', 'Wrong number', 'var(--red)']];
 routes.sheets = async (id) => {
   if (id) return sheetEntry(+id);
   const m = $('#main');
@@ -598,9 +617,9 @@ routes.sheets = async (id) => {
   let C = { fmt: 'standard', lang: 'en', callers: '', per: 30 };
   try { C = Object.assign(C, JSON.parse(localStorage.getItem('ld.today') || '{}')); } catch (e) { }
   const c = r.counts, p = r.plan;
-  m.innerHTML = `<div class="page-h"><h1>Call sheets</h1><span class="sub">Print today's calls for your team, then type the ticked results back in — LeadDesk plans every next call.</span></div>
+  m.innerHTML = `<div class="page-h"><h1>Call Sheets</h1><span class="sub">Print today's calls for your team, then type the ticked results back in — LeadDesk plans every next call.</span></div>
   <div class="grid g2">
-    <div class="card"><h3>Today's calls</h3>
+    <div class="card"><h3>Today's Calls</h3>
       <div class="stats-row">
         <div><b style="color:${c.late ? 'var(--red)' : 'inherit'}">${fmtN(c.due)}</b><span>follow-ups due${c.late ? ` (${fmtN(c.late)} late)` : ''}</span></div>
         <div><b>${fmtN(c.fresh)}</b><span>fresh leads not called yet (A ${fmtN(c.fresh_by_grade.A)} · B ${fmtN(c.fresh_by_grade.B)} · C ${fmtN(c.fresh_by_grade.C)})</span></div>
@@ -612,15 +631,15 @@ routes.sheets = async (id) => {
       <div class="row" style="gap:10px;margin-top:8px;flex-wrap:wrap">
         <label class="small">Layout <select id="t-fmt">${[['standard', 'Standard'], ['detailed', 'Detailed'], ['minimal', 'Minimal']].map(([k, l]) => opt(k, l, C.fmt)).join('')}</select></label>
         <label class="small">Language <select id="t-lang">${[['en', 'English'], ['hi', 'हिंदी'], ['both', 'English + हिंदी']].map(([k, l]) => opt(k, l, C.lang)).join('')}</select></label>
-        <span class="spacer"></span><button class="btn" id="t-prev">Preview</button><button class="btn pri" id="t-go">🖨 Print today's sheets</button></div>
+        <span class="spacer"></span><button class="btn" id="t-prev">Preview</button><button class="btn pri" id="t-go"><i class="ico ico-print"></i> Print Today's Sheets</button></div>
       <p class="small muted" style="margin:8px 0 0">Fresh leads follow your Leads page filters (e.g. only grade A + B, or one category). Leads that are Won, Lost, stopped or do-not-call are never included.</p>
     </div>
-    <div class="card"><h3>The call plan <span class="small muted" style="font-weight:400">— effort by grade, for leads that don't pick up</span></h3>
+    <div class="card"><h3>The Call Plan <span class="small muted" style="font-weight:400">— effort by grade, for leads that don't pick up</span></h3>
       ${['A', 'B', 'C'].map(g => { const p = r.plans[g]; return `<div class="plan-row"><span class="gb g${g}">${g}</span><div class="plan-steps">
-        ${r.described[g].map((d, i) => `<span${i + 1 === p.wa_after ? ' class="wa-after"' : ''}><b>Try ${i + 1}${i + 1 === p.wa_after ? ' 💬' : ''}</b>${esc(d)}</span>`).join('')}
+        ${r.described[g].map((d, i) => `<span${i + 1 === p.wa_after ? ' class="wa-after"' : ''}><b>Try ${i + 1}${i + 1 === p.wa_after ? ' + WhatsApp' : ''}</b>${esc(d)}</span>`).join('')}
         ${p.rest_days && p.retry.length ? `<span class="rest"><b>Rest</b>${p.rest_days} days</span><span><b>+${p.retry.length} tries</b>after rest</span>` : ''}<span class="stop"><b>Stop</b></span></div></div>`; }).join('')}
       <div class="plan-row"><span class="gb gD">D</span><div class="small muted" style="padding-top:6px">Never called, printed or messaged — kept in your list and looked at again only if their details change. ${c.skipped_d ? `<b>${fmtN(c.skipped_d)}</b> leads skipped.` : ''}</div></div>
-      <p class="small muted" style="margin:10px 0 6px">💬 = one plain WhatsApp introduction after that try is missed. Main calling time <b>3–5:30 pm</b>, backup <b>10–11 am</b> (Indian pickup is lowest 11 am–3 pm); Saturdays mornings only; no Sundays or the lead's weekly closing day. “Busy” is redialled ~2 h later and doesn't use up a try. Enquiries (tag <i>enquiry</i>) always get the A plan.
+      <p class="small muted" style="margin:10px 0 6px"><i class="ico ico-chat"></i> = one plain WhatsApp introduction after that try is missed. Main calling time <b>3–5:30 pm</b>, backup <b>10–11 am</b> (Indian pickup is lowest 11 am–3 pm); Saturdays mornings only; no Sundays or the lead's weekly closing day. “Busy” is redialled ~2 h later and doesn't use up a try. Enquiries (tag <i>enquiry</i>) always get the A plan.
         Why: 93% of leads that became customers were first reached by the 6th call; for cold lists the sweet spot is ~3 tries, 1–2 days apart — so effort falls with the grade.</p>
       <p class="small" style="margin:6px 0">Right now: <b>${fmtN(c.resting)}</b> resting · <b>${fmtN(c.stopped)}</b> stopped (<a href="#/leads">see Leads</a>)</p>
       <details class="adv"><summary>Change a plan</summary><div style="margin-top:8px">
@@ -630,15 +649,15 @@ routes.sheets = async (id) => {
           <label class="small">rest <input type="number" id="cp-rest-${g}" value="${p.rest_days}" min="0" max="365" style="width:60px"> days</label>
           <label class="small">then <input type="text" id="cp-retry-${g}" value="${p.retry.join(' ')}" style="width:80px" placeholder="—"></label>
           <button class="btn sm" data-cps="${g}">Save ${g}</button></div>`; }).join('')}
-        <div class="row" style="margin-top:8px"><span class="spacer"></span><button class="btn sm" id="cp-def">Back to the research plans</button></div></div></details>
+        <div class="row" style="margin-top:8px"><span class="spacer"></span><button class="btn sm" id="cp-def">Back to the Research Plans</button></div></div></details>
     </div>
   </div>
-  <div class="card" style="margin-top:12px"><h3>Printed sheets <span class="small muted" style="font-weight:400">— when a sheet comes back, open it and tick the results</span></h3>
+  <div class="card" style="margin-top:12px"><h3>Printed Sheets <span class="small muted" style="font-weight:400">— when a sheet comes back, open it and tick the results</span></h3>
     ${r.rows.length ? `<table class="tbl"><thead><tr><th>No.</th><th>Printed</th><th>Caller</th><th>Kind</th><th>Leads</th><th>Results</th><th></th></tr></thead><tbody>
       ${r.rows.map(x => `<tr><td><b>${x.id}</b></td><td>${fmtDate(x.created_at)}</td><td>${esc(x.caller || '—')}</td><td class="small">${x.kind === 'today' ? "Today's calls" : 'From Leads page'} · ${esc(x.fmt)}</td><td>${x.n}</td>
         <td>${x.entered_at ? `<span style="color:var(--green)">✓ entered ${ago(x.entered_at)}</span>` : '<span class="muted">not yet</span>'}</td>
         <td style="text-align:right"><a class="btn sm ${x.entered_at ? '' : 'pri'}" href="#/sheets/${x.id}">${x.entered_at ? 'Open' : 'Enter results'}</a></td></tr>`).join('')}</tbody></table>`
-      : '<div class="empty">No sheets printed yet. Print today’s calls above, or use 🖨 Call sheets on the Leads page.</div>'}
+      : '<div class="empty">No sheets printed yet. Print today’s calls above, or use Call Sheets on the Leads page.</div>'}
   </div>`;
   const qs = () => {
     C = { fmt: $('#t-fmt').value, lang: $('#t-lang').value, callers: $('#t-callers').value.trim(), per: Math.max(5, Math.min(200, +$('#t-per').value || 30)) };
@@ -657,7 +676,7 @@ async function sheetEntry(id) {
   const sh = r.sheet;
   const R = {};   // lead id -> {result, tries, followup_at, note}
   m.innerHTML = `<div class="page-h"><h1>Sheet no. ${sh.id}</h1><span class="sub">${esc(sh.caller || 'No caller name')} · printed ${fmtDate(sh.created_at)} · ${r.rows.length} leads${sh.entered_at ? ` · <span style="color:var(--green)">results entered ${ago(sh.entered_at)}</span>` : ''}</span>
-    <div class="right"><a class="btn" href="#/sheets">← All sheets</a></div></div>
+    <div class="right"><a class="btn" href="#/sheets"><i class="ico ico-back"></i> All Sheets</a></div></div>
     ${sh.entered_at ? '<div class="notice warn">Results for this sheet were already entered. Entering them again logs the calls a second time — only do this for rows you missed.</div>' : ''}
     <div class="card"><p class="small muted" style="margin-top:0">Go down the paper sheet: tap what was ticked for each row (rows left empty are skipped — not called). Set <b>When</b> to the M / A they ticked, so LeadDesk learns which hours work. For “Call back”, add the date they gave. If they called twice that day, set Tries to 2.</p>
     <table class="tbl entry"><thead><tr><th>#</th><th>Business</th><th>Result</th><th>When</th><th>Tries</th><th>Next call</th><th>Note</th></tr></thead><tbody>
@@ -668,7 +687,7 @@ async function sheetEntry(id) {
       <td><select class="e-tries" style="width:54px"><option>1</option><option>2</option><option>3</option></select></td>
       <td><input type="date" class="e-fu" style="width:140px"></td>
       <td><input type="text" class="e-note" placeholder="e.g. owner back Monday" style="width:100%"></td></tr>`).join('')}</tbody></table>
-    <div class="row" style="margin-top:12px"><span id="e-count" class="muted small"></span><span class="spacer"></span><button class="btn pri" id="e-save">Save results</button></div></div>`;
+    <div class="row" style="margin-top:12px"><span id="e-count" class="muted small"></span><span class="spacer"></span><button class="btn pri" id="e-save">Save Results</button></div></div>`;
   const count = () => { const n = Object.values(R).filter(x => x.result).length; $('#e-count').textContent = `${n} of ${r.rows.length} rows filled`; };
   $$('tr[data-id]').forEach(tr => {
     const id = +tr.dataset.id;
@@ -716,15 +735,15 @@ function callSheetDialog(ids) {
     const base = fromSel ? 'ids=' + ids.join(',') + '&sort=score&dir=desc' : lqString({ page: '', per_page: '' });
     return `${base}&fmt=${C.fmt}&lang=${C.lang}&callers=${encodeURIComponent(C.callers)}`;
   };
-  const bg = modal('🖨 Call sheets for your sales team', body, [
+  const bg = modal('Call Sheets for Your Sales Team', body, [
     { label: 'Preview', onClick: () => { window.open('/api/callsheet?' + qs() + '&as=html', '_blank'); return false; } },
-    { label: '⇩ Download PDF', cls: 'pri', onClick: async () => (await downloadSheet(qs())) ? undefined : false },
+    { label: 'Download PDF', cls: 'pri', onClick: async () => (await downloadSheet(qs())) ? undefined : false },
   ]);
   $$('input[name=cs-fmt]', bg).forEach(i => i.onchange = () => $$('.cs-fmt', bg).forEach(l => l.classList.toggle('on', $('input', l).checked)));
   $$('#cs-lang [data-l]', bg).forEach(c => c.onclick = () => { C.lang = c.dataset.l; $$('#cs-lang .chip', bg).forEach(x => x.classList.toggle('on', x === c)); });
 }
 function exportLeads() {
-  modal('Export leads', `<p>Exports the leads matching your current filters (${$('#l-total')?.textContent || ''}).</p>`,
+  modal('Export Leads', `<p>Exports the leads matching your current filters (${$('#l-total')?.textContent || ''}).</p>`,
     [{ label: 'CSV', onClick: () => { location.href = '/api/export?' + lqString({ format: 'csv' }); } },
     { label: 'Excel (.xlsx)', cls: 'pri', onClick: () => { location.href = '/api/export?' + lqString({ format: 'xlsx' }); } }]);
 }
@@ -733,8 +752,8 @@ async function duplicates() {
   const box = document.createElement('div');
   box.innerHTML = r.groups.length ? r.groups.map((g, i) => `<div class="card" style="margin-bottom:10px;padding:12px"><div class="row small muted" style="margin-bottom:6px">Possible duplicates — ${esc(g.reason)}: <b>${esc(g.key)}</b></div>
     ${g.leads.map((l, j) => `<label class="contact-line"><input type="radio" name="keep${i}" value="${l.id}" ${j === 0 ? 'checked' : ''}> ${gradeChip(l)} <b>${esc(l.name)}</b> <span class="muted small">${esc(l.city || '')} · ${esc(l.phone_display || '')} · ${esc(l.email || '')} · ${stageChip(l.stage)}</span></label>`).join('')}
-    <div class="row"><span class="spacer"></span><button class="btn sm pri" data-g="${i}">Merge into selected</button></div></div>`).join('') : '<div class="empty">No duplicates found 🎉</div>';
-  const bg = modal('Duplicate finder', box, [], true);
+    <div class="row"><span class="spacer"></span><button class="btn sm pri" data-g="${i}">Merge into Selected</button></div></div>`).join('') : '<div class="empty"><b>No Duplicates</b>Every lead is listed once.</div>';
+  const bg = modal('Duplicate Finder', box, [], true);
   $$('[data-g]', box).forEach(b => b.onclick = async () => {
     const g = r.groups[+b.dataset.g]; const keep = +$(`input[name=keep${b.dataset.g}]:checked`, box).value;
     await api('/api/duplicates/merge', { body: { keep, ids: g.ids.filter(x => x !== keep) } }); b.closest('.card').remove(); toast('Merged');
@@ -746,6 +765,12 @@ async function duplicates() {
 document.addEventListener('click', e => { const el = e.target.closest('[data-lead]'); if (el) { e.preventDefault(); openLead(+el.dataset.lead); } });
 $('#scrim').onclick = closeLead;
 document.addEventListener('keydown', e => {
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+    const q = $('#main input[type=search], #main #q-search, #main input[placeholder^="Search"]');
+    if (q) { e.preventDefault(); q.focus(); q.select(); return; }
+  }
+  if (mod && e.key === ',') { e.preventDefault(); location.hash = '#/settings'; return; }
   if (e.key !== 'Escape') return;
   const mods = $$('.modal-bg'); if (mods.length) { mods[mods.length - 1].remove(); return; }
   if ($('#drawer').classList.contains('open')) closeLead();
@@ -758,7 +783,7 @@ async function openLead(id) {
   const l = (await api(`/api/leads/${id}`)).lead;
   renderLead(l);
 }
-const ACT_ICON = { call: '☏', email: '✉', whatsapp: '💬', note: '✎', meeting: '🤝', sample: '📦', stage: '➜', system: '⚙', reply: '↩' };
+const ACT_ICON = Object.fromEntries(Object.entries({ call: 'phone', email: 'mail', whatsapp: 'chat', note: 'edit', meeting: 'user', sample: 'box', stage: 'arrow', system: 'gear', reply: 'reply' }).map(([k, v]) => [k, `<i class="ico ico-${v}"></i>`]));
 function renderLead(l) {
   const d = $('#drawer');
   const outcomes = S.meta.outcomes;
@@ -773,12 +798,12 @@ function renderLead(l) {
         ${l.do_not_contact ? '<span class="badge" style="background:var(--redbg);color:var(--red)">Do not contact</span>' : ''}
         ${planBadge(l)}<span class="spacer"></span><span class="small muted">${(l.sources || []).map(srcLabel).join(' + ')} · added ${ago(l.created_at)}</span></div>
       <div class="row" style="margin-top:10px">
-        ${l.phone ? `<a class="btn pri" href="tel:${esc(l.phone)}">☏ Call ${esc(l.phone_display)}</a>` : ''}
-        ${l.wa ? `<button class="btn wa" id="d-wa">💬 WhatsApp</button>` : ''}
-        ${l.email ? `<button class="btn" id="d-mail">✉ Email</button>` : ''}
-        ${l.website ? `<a class="btn" href="${esc(l.website)}" target="_blank">🌐 Website</a>` : ''}
-        ${l.source_url ? `<a class="btn ghost" href="${esc(l.source_url)}" target="_blank">↗ Listing</a>` : ''}
-        <span class="spacer"></span>${(l.country || 'India') === 'India' ? `<button class="btn ghost" id="d-xc" title="Look them up on IndiaMART / JustDial for GST, TrustSEAL and a second rating">✓ Cross-check${l.crosschecked_at ? ' again' : ''}</button>` : ''}<button class="btn ghost" id="d-enrich" title="Visit their website for emails / phones">⟳ Enrich</button><button class="btn ghost" id="d-edit">✎ Edit</button><button class="btn ghost red" id="d-del">🗑</button></div></div>
+        ${l.phone ? `<a class="btn pri" href="tel:${esc(l.phone)}"><i class="ico ico-phone"></i> Call ${esc(l.phone_display)}</a>` : ''}
+        ${l.wa ? `<button class="btn wa" id="d-wa"><i class="ico ico-chat"></i> WhatsApp</button>` : ''}
+        ${l.email ? `<button class="btn" id="d-mail"><i class="ico ico-mail"></i> Email</button>` : ''}
+        ${l.website ? `<a class="btn" href="${esc(l.website)}" target="_blank"><i class="ico ico-globe"></i> Website</a>` : ''}
+        ${l.source_url ? `<a class="btn ghost" href="${esc(l.source_url)}" target="_blank"><i class="ico ico-external"></i> Listing</a>` : ''}
+        <span class="spacer"></span>${(l.country || 'India') === 'India' ? `<button class="btn ghost" id="d-xc" title="Look them up on IndiaMART / JustDial for GST, TrustSEAL and a second rating"><i class="ico ico-check"></i> Cross-Check${l.crosschecked_at ? ' again' : ''}</button>` : ''}<button class="btn ghost" id="d-enrich" title="Visit their website for emails / phones"><i class="ico ico-refresh"></i> Enrich</button><button class="btn ghost" id="d-edit"><i class="ico ico-edit"></i> Edit</button><button class="btn ghost red" id="d-del"><i class="ico ico-trash"></i> </button></div></div>
   <div class="db">
     <div class="grid g2">
       <div class="card"><h3>Contact</h3>
@@ -798,7 +823,7 @@ function renderLead(l) {
         ${sig ? `<div style="margin-top:6px">${sig}</div>` : ''}
         ${l.description ? `<div class="small muted" style="margin-top:8px;max-height:90px;overflow:auto">${esc(l.description)}</div>` : ''}
       </div>
-      <div class="card why"><h3>Why this score <small>${l.score}/100 · grade ${l.grade}</small></h3>
+      <div class="card why"><h3>Why This Score <small>${l.score}/100 · grade ${l.grade}</small></h3>
         <div class="small muted">Fit ${l.fit_score}/40</div><ul>${grp('fit')}</ul>
         <div class="small muted" style="margin-top:6px">Reputation ${l.rep_score ?? 0}/11 <span title="Review count shows how busy/big they are; stars are smoothed so a 5★ from 3 reviews doesn't beat 4.5★ from 900">ⓘ</span></div><ul>${grp('reputation')}</ul>
         <div class="small muted" style="margin-top:6px">Reachability ${l.reach_score}/15</div><ul>${grp('reach')}</ul>
@@ -814,8 +839,8 @@ function renderLead(l) {
       <div class="field"><label class="f">Next follow-up</label><input type="datetime-local" id="d-fu" value="${l.next_followup_at ? l.next_followup_at.replace(' ', 'T').slice(0, 16) : ''}"></div>
       <div class="field full"><label class="f">Notes</label><textarea id="d-notes" rows="2">${esc(l.notes || '')}</textarea></div>
     </div><div class="row"><span class="spacer"></span><button class="btn sm pri" id="d-savedeal">Save</button></div></div>
-    <div class="card" style="margin-top:12px"><h3>Log an interaction</h3>
-      <div class="tabs" id="d-acttype">${[['call', '☏ Call'], ['whatsapp', '💬 WhatsApp'], ['meeting', '🤝 Meeting'], ['sample', '📦 Sample sent'], ['note', '✎ Note']].map(([k, v], i) => `<a href="#" data-t="${k}" class="${i === 0 ? 'on' : ''}">${v}</a>`).join('')}</div>
+    <div class="card" style="margin-top:12px"><h3>Log an Interaction</h3>
+      <div class="tabs" id="d-acttype">${[['call', 'Call'], ['whatsapp', 'WhatsApp'], ['meeting', 'Meeting'], ['sample', 'Sample Sent'], ['note', 'Note']].map(([k, v], i) => `<a href="#" data-t="${k}" class="${i === 0 ? 'on' : ''}">${v}</a>`).join('')}</div>
       <div class="outcomes" id="d-out">${outcomes.map(o => `<span class="chip" data-o="${o.key}">${esc(o.label)}</span>`).join('')}</div>
       <textarea id="d-body" rows="2" placeholder="What happened? (who you spoke to, what they buy, price, etc.)" style="margin-top:8px"></textarea>
       <div class="row" style="margin-top:8px"><span class="small muted">Follow up:</span>
@@ -824,7 +849,7 @@ function renderLead(l) {
     </div>
     <div class="card" style="margin-top:12px"><h3>Tasks</h3><div id="d-tasks">${(l.tasks || []).map(t => `<div class="contact-line"><input type="checkbox" data-task="${t.id}" ${t.done ? 'checked' : ''}><span style="${t.done ? 'text-decoration:line-through;color:var(--ink3)' : ''}">${esc(t.title)}</span><span class="spacer"></span><span class="small ${!t.done && dt(t.due_at) < new Date() ? '' : 'muted'}" style="${!t.done && dt(t.due_at) < new Date() ? 'color:var(--red)' : ''}">${fmtDate(t.due_at)}</span><button class="btn sm ghost" data-deltask="${t.id}">×</button></div>`).join('') || '<div class="muted small">No tasks</div>'}</div>
       <div class="row" style="margin-top:8px"><input type="text" id="d-tt" placeholder="New task, e.g. Send rate list" style="flex:1"><input type="datetime-local" id="d-tdue" value="${localISO(new Date(Date.now() + 86400000)).slice(0, 11)}11:00"><button class="btn sm" id="d-tadd">Add</button></div></div>
-    ${(l.enrollments || []).length ? `<div class="card" style="margin-top:12px"><h3>Email sequences</h3>${l.enrollments.map(e => `<div class="contact-line"><b>${esc(e.seq_name)}</b><span class="badge">${esc(e.status)}</span><span class="small muted">step ${e.step_index + 1}${e.next_send_at && e.status === 'active' ? ' · next ' + fmtDate(e.next_send_at) : ''}</span><span class="spacer"></span>${e.status === 'active' ? `<button class="btn sm" data-enstop="${e.id}">Stop</button>` : ''}</div>`).join('')}</div>` : ''}
+    ${(l.enrollments || []).length ? `<div class="card" style="margin-top:12px"><h3>Email Sequences</h3>${l.enrollments.map(e => `<div class="contact-line"><b>${esc(e.seq_name)}</b><span class="badge">${esc(e.status)}</span><span class="small muted">step ${e.step_index + 1}${e.next_send_at && e.status === 'active' ? ' · next ' + fmtDate(e.next_send_at) : ''}</span><span class="spacer"></span>${e.status === 'active' ? `<button class="btn sm" data-enstop="${e.id}">Stop</button>` : ''}</div>`).join('')}</div>` : ''}
     <div class="card" style="margin-top:12px"><h3>History</h3><ul class="tl">${(l.activities || []).map(a => `<li><div class="ic">${ACT_ICON[a.type] || '•'}</div><div style="flex:1;min-width:0">
       <div class="ttl">${esc(a.type === 'stage' ? 'Stage: ' + a.subject : (a.type[0].toUpperCase() + a.type.slice(1)) + (a.outcome ? ' — ' + ((outcomes.find(o => o.key === a.outcome) || {}).label || a.outcome.replace('_', ' ')) : '') + (a.subject && a.type !== 'stage' ? ' · ' + a.subject : ''))}</div>
       <div class="meta">${fmtDate(a.created_at)} · ${ago(a.created_at)} <a href="#" data-delact="${a.id}" class="muted" style="margin-left:6px">delete</a></div>${a.body ? `<div class="body">${esc(a.body)}</div>` : ''}</div></li>`).join('') || '<li class="muted">No history yet</li>'}</ul></div>
@@ -837,7 +862,7 @@ function renderLead(l) {
   $('#d-stage').onchange = async e => { renderLead((await api(`/api/leads/${l.id}`, { method: 'PATCH', body: { stage: e.target.value } })).lead); toast('Stage updated'); };
   $('#d-edit').onclick = () => editLead(l);
   $('#d-del').onclick = async () => { if (await confirmBox(`Delete <b>${esc(l.name)}</b> and its history?`, 'Delete', 'red')) { await api(`/api/leads/${l.id}`, { method: 'DELETE' }); toast('Deleted'); closeLead(); } };
-  $('#d-enrich').onclick = async e => { e.target.disabled = true; e.target.textContent = '⟳ Visiting website…'; const r = await api(`/api/leads/${l.id}/enrich`, { body: {} }); toast((r.log || []).slice(-1)[0] || 'Done'); renderLead(r.lead); };
+  $('#d-enrich').onclick = async e => { e.target.disabled = true; e.target.textContent = 'Visiting Website…'; const r = await api(`/api/leads/${l.id}/enrich`, { body: {} }); toast((r.log || []).slice(-1)[0] || 'Done'); renderLead(r.lead); };
   if ($('#d-xc')) $('#d-xc').onclick = async () => { await api('/api/leads/bulk', { body: { ids: [l.id], action: 'crosscheck', value: true } }); toast('Cross-check started in the browser window — the score updates when it finishes'); };
   if ($('#d-wa')) $('#d-wa').onclick = () => whatsappModal(l);
   if ($('#d-mail')) $('#d-mail').onclick = () => composeModal(l);
@@ -855,7 +880,8 @@ function renderLead(l) {
     renderLead((await api(`/api/leads/${l.id}/activity`, { body })).lead); toast('Logged');
   };
   $$('[data-task]').forEach(c => c.onchange = async () => { await api(`/api/tasks/${c.dataset.task}`, { method: 'PATCH', body: { done: c.checked } }); reload(); });
-  $$('[data-deltask]').forEach(b => b.onclick = async () => { await api(`/api/tasks/${b.dataset.deltask}`, { method: 'DELETE' }); reload(); });
+  $$('[data-deltask]').forEach(b => { b.setAttribute('aria-label', 'Delete task'); b.onclick = () => undoable('Task deleted', 'task' + b.dataset.deltask, `/api/tasks/${b.dataset.deltask}`, b.closest('.contact-line'), refreshBadges); });
+  hidePending($('#drawer'));
   $('#d-tadd').onclick = async () => { const t = $('#d-tt').value.trim(); if (!t) return; await api('/api/tasks', { body: { lead_id: l.id, title: t, due_at: $('#d-tdue').value } }); reload(); };
   $$('[data-enstop]').forEach(b => b.onclick = async () => { await api(`/api/enrollments/${b.dataset.enstop}/stop`, { body: {} }); reload(); });
   $$('[data-delact]').forEach(a => a.onclick = async e => { e.preventDefault(); if (await confirmBox('Delete this history entry?')) { await api(`/api/activities/${a.dataset.delact}`, { method: 'DELETE' }); reload(); } });
@@ -870,7 +896,7 @@ function followupFrom(mode, custom) {
 function editLead(l) {
   const n = !l; l = l || { stage: 'New', segment: '' };
   const f = (k, label, type = 'text', full) => `<div class="field ${full ? 'full' : ''}"><label class="f">${label}</label>${type === 'area' ? `<textarea id="e-${k}" rows="2">${esc(l[k] || '')}</textarea>` : `<input type="${type}" id="e-${k}" value="${esc(l[k] ?? '')}">`}</div>`;
-  modal(n ? 'Add lead' : 'Edit lead', `<div class="form-grid">${f('name', 'Business name *', 'text', true)}${f('contact_person', 'Contact person')}${f('designation', 'Designation')}
+  modal(n ? 'Add Lead' : 'Edit Lead', `<div class="form-grid">${f('name', 'Business name *', 'text', true)}${f('contact_person', 'Contact person')}${f('designation', 'Designation')}
     ${f('phone', 'Phone')}${f('phone2', 'Phone 2')}${f('email', 'Email', 'email')}${f('email2', 'Email 2', 'email')}${f('website', 'Website')}${f('whatsapp', 'WhatsApp number')}
     ${f('address', 'Address', 'area', true)}${f('city', 'City')}${f('state', 'State / region')}
     <div class="field"><label class="f">Country</label><input type="text" id="e-country" list="e-countries" value="${esc(l.country || 'India')}"><datalist id="e-countries">${S.meta.countries.map(c => `<option value="${esc(c)}">`).join('')}</datalist></div>
@@ -880,7 +906,7 @@ function editLead(l) {
     ${f('notes', 'Notes', 'area', true)}
     ${n ? '' : `<label class="check full"><input type="checkbox" id="e-dnc" ${l.do_not_contact ? 'checked' : ''}> Do not contact (removes from calls &amp; emails)</label>`}</div>`,
     [{ label: 'Cancel' }, {
-      label: n ? 'Add lead' : 'Save', cls: 'pri', onClick: async bg => {
+      label: n ? 'Add Lead' : 'Save', cls: 'pri', onClick: async bg => {
         const keys = ['name', 'contact_person', 'designation', 'phone', 'phone2', 'email', 'email2', 'website', 'whatsapp', 'address', 'city', 'state', 'country', 'pincode', 'gstin', 'category', 'segment', 'tags', 'notes', 'stage', 'email_status', 'rating', 'reviews'];
         const body = {}; keys.forEach(k => { const el = $('#e-' + k, bg); if (el) body[k] = el.value; });
         if (!body.name) { toast('Business name is required', true); return false; }
@@ -894,7 +920,7 @@ async function whatsappModal(l, after) {
   const bg = modal('WhatsApp ' + esc(l.name), `<div class="field"><label class="f">Template</label><select id="w-t">${opt('', '— blank —')}${tpls.map(t => opt(t.id, t.name)).join('')}</select></div>
     <div class="field"><label class="f">Message (edit freely)</label><textarea id="w-body" rows="7"></textarea></div><p class="small muted">Opens WhatsApp (app or web) with this message ready to send, and logs it on the lead.</p>`,
     [{ label: 'Cancel' }, {
-      label: '💬 Open WhatsApp', cls: 'wa', onClick: async bg => {
+      label: 'Open WhatsApp', cls: 'wa', onClick: async bg => {
         const txt = $('#w-body', bg).value; window.open(l.wa.split('?')[0] + '?text=' + encodeURIComponent(txt), '_blank');
         const r = await api(`/api/leads/${l.id}/activity`, { body: { type: 'whatsapp', body: txt, auto_followup: false } }); if (S.openLead === l.id) renderLead(r.lead); if (after) after();
       }
@@ -911,9 +937,9 @@ async function composeModal(l) {
     <div class="field"><label class="f">To</label><input type="email" id="c-to" value="${esc(l.email || '')}"></div>
     <div class="field full"><label class="f">Subject</label><input type="text" id="c-subj"></div>
     <div class="field full"><label class="f">Message</label><textarea id="c-body" rows="14"></textarea></div></div>
-    ${ai.enabled ? '<div class="row"><input type="text" id="c-instr" placeholder="AI instruction, e.g. shorter, mention their Jain menu" style="flex:1"><button class="btn sm" id="c-ai">✨ Rewrite with local AI</button></div>' : '<p class="small muted">Tip: turn on Local AI in Settings to rewrite emails on your own laptop.</p>'}`,
+    ${ai.enabled ? '<div class="row"><input type="text" id="c-instr" placeholder="AI instruction, e.g. shorter, mention their Jain menu" style="flex:1"><button class="btn sm" id="c-ai"><i class="ico ico-sparkle"></i> Rewrite with Local AI</button></div>' : '<p class="small muted">Tip: turn on Local AI in Settings to rewrite emails on your own laptop.</p>'}`,
     [{ label: 'Cancel' }, {
-      label: '✉ Send now', cls: 'pri', onClick: async bg => {
+      label: 'Send Now', cls: 'pri', onClick: async bg => {
         await api(`/api/leads/${l.id}/email`, { body: { to: $('#c-to', bg).value, subject: $('#c-subj', bg).value, body: $('#c-body', bg).value } });
         toast('Email sent'); if (S.openLead === l.id) openLead(l.id);
       }
@@ -923,7 +949,7 @@ async function composeModal(l) {
   const mk = (l.country || 'India') === 'India' ? 'india' : 'global';
   const fits = tpls.filter(t => !t.market || t.market === mk);
   const best = fits.find(t => t.name.startsWith('Intro') && t.market === mk && (t.segment || '').split(',').includes(l.segment)) || fits.find(t => t.name.startsWith('Intro') && t.market === mk) || fits[0] || tpls[0]; if (best) { $('#c-t', bg).value = best.id; load(); }
-  if ($('#c-ai', bg)) $('#c-ai', bg).onclick = async e => { e.target.disabled = true; e.target.textContent = 'Thinking… (runs on your laptop)'; try { const r = await api(`/api/leads/${l.id}/ai_rewrite`, { body: { subject: $('#c-subj', bg).value, body: $('#c-body', bg).value, instruction: $('#c-instr', bg).value } }); $('#c-subj', bg).value = r.subject; $('#c-body', bg).value = r.body; } catch (x) { } e.target.disabled = false; e.target.textContent = '✨ Rewrite with local AI'; };
+  if ($('#c-ai', bg)) $('#c-ai', bg).onclick = async e => { e.target.disabled = true; e.target.textContent = 'Thinking… (runs on your laptop)'; try { const r = await api(`/api/leads/${l.id}/ai_rewrite`, { body: { subject: $('#c-subj', bg).value, body: $('#c-body', bg).value, instruction: $('#c-instr', bg).value } }); $('#c-subj', bg).value = r.subject; $('#c-body', bg).value = r.body; } catch (x) { } e.target.disabled = false; e.target.textContent = 'Rewrite with Local AI'; };
 }
 
 // =================================================================== PIPELINE
@@ -951,8 +977,8 @@ routes.call = async (mode) => {
   const m = $('#main');
   if (mode === 'selected' && S.callIds) { C.ids = S.callIds; C.i = 0; S.callIds = null; C.stats = { calls: 0, interested: 0 }; return callScreen(); }
   if (C.ids.length && C.i < C.ids.length && mode !== 'new') return callScreen();
-  m.innerHTML = `<div class="page-h"><h1>Call mode</h1><span class="sub">A focused calling session: next lead, script, one-click outcome, automatic follow-ups.</span></div>
-  <div class="card" style="max-width:760px"><h3>Who should I call?</h3><div class="form-grid">
+  m.innerHTML = `<div class="page-h"><h1>Call Mode</h1><span class="sub">A focused calling session: next lead, script, one-click outcome, automatic follow-ups.</span></div>
+  <div class="card" style="max-width:760px"><h3>Who Should I Call?</h3><div class="form-grid">
     <div class="field"><label class="f">Grade</label><select id="cq-grade">${[['A', 'A only'], ['A,B', 'A and B'], ['A,B,C', 'A, B and C'], ['', 'Everyone']].map(([v, l]) => opt(v, l, C.q.grade)).join('')}</select></div>
     <div class="field"><label class="f">Segment</label><select id="cq-segment">${segOptions(C.q.segment || '', 'All segments')}</select></div>
     <div class="field"><label class="f">City</label><select id="cq-city"><option value="">All cities</option>${cityOpts(C.q.city)}</select></div>
@@ -962,8 +988,8 @@ routes.call = async (mode) => {
     <label class="check"><input type="checkbox" id="cq-due" ${C.q.followup ? 'checked' : ''}> Only follow-ups due today</label>
     <label class="check"><input type="checkbox" id="cq-mob" ${C.q.mobile ? 'checked' : ''}> Only mobiles (WhatsApp-able)</label></div>
     <p class="small muted">Order: follow-ups due now first, then never-called leads by score, then everyone else. Unanswered calls are retried automatically (morning ↔ afternoon); after 5 in a row a lead rests for 3 weeks. No calls on Sundays.</p>
-    <div class="row"><span id="cq-count" class="muted"></span><span class="spacer"></span><button class="btn pri lg" id="cq-go">☏ Start calling</button></div></div>
-  <div class="card" style="max-width:760px;margin-top:12px"><h3>Keyboard shortcuts</h3><div class="small">
+    <div class="row"><span id="cq-count" class="muted"></span><span class="spacer"></span><button class="btn pri lg" id="cq-go"><i class="ico ico-phone"></i> Start Calling</button></div></div>
+  <div class="card" style="max-width:760px;margin-top:12px"><h3>Keyboard Shortcuts</h3><div class="small">
     <span class="kbd">1</span>–<span class="kbd">0</span> pick outcome · <span class="kbd">Ctrl</span>+<span class="kbd">Enter</span> save &amp; next · <span class="kbd">Alt</span>+<span class="kbd">S</span> skip · <span class="kbd">Alt</span>+<span class="kbd">W</span> WhatsApp</div></div>`;
   const read = () => { C.q = { grade: $('#cq-grade').value, segment: $('#cq-segment').value, city: $('#cq-city').value, country: $('#cq-country').value, min_rating: $('#cq-minr').value, stage: $('#cq-stage').value, followup: $('#cq-due').checked ? 'due' : '', mobile: $('#cq-mob').checked ? '1' : '' }; };
   const count = async () => { read(); const r = await api('/api/call_queue?' + new URLSearchParams(Object.fromEntries(Object.entries(C.q).filter(([, v]) => v)))); C.ids = r.ids; $('#cq-count').textContent = `${r.count} lead(s) in the queue`; };
@@ -973,23 +999,23 @@ routes.call = async (mode) => {
 async function callScreen() {
   const m = $('#main');
   if (C.i >= C.ids.length) {
-    m.innerHTML = `<div class="card" style="max-width:600px;margin:40px auto;text-align:center"><h2>Session complete 🎉</h2><p>${C.stats.calls} call(s) logged · ${C.stats.interested} interested</p><div class="row" style="justify-content:center"><a class="btn" href="#/tasks">See follow-ups</a><a class="btn pri" href="#/call/new">New session</a></div></div>`;
+    m.innerHTML = `<div class="card" style="max-width:600px;margin:40px auto;text-align:center"><h2>Session Complete</h2><p>${C.stats.calls} call(s) logged · ${C.stats.interested} interested</p><div class="row" style="justify-content:center"><a class="btn" href="#/tasks">See Follow-Ups</a><a class="btn pri" href="#/call/new">New Session</a></div></div>`;
     C.ids = []; return;
   }
   const id = C.ids[C.i];
   const [lr, sr] = await Promise.all([api(`/api/leads/${id}`), api(`/api/call_script/${id}`)]);
   const l = lr.lead; const outs = S.meta.outcomes;
   const last = (l.activities || []).filter(a => ['call', 'note', 'whatsapp', 'reply', 'email', 'meeting'].includes(a.type)).slice(0, 4);
-  m.innerHTML = `<div class="page-h"><h1>Call mode</h1><span class="sub">${C.i + 1} of ${C.ids.length} · ${C.stats.calls} logged · ${C.stats.interested} interested</span>
-    <div class="right"><button class="btn" id="cm-skip">Skip <span class="kbd">Alt+S</span></button><a class="btn ghost" href="#/call/new">End session</a></div></div>
+  m.innerHTML = `<div class="page-h"><h1>Call Mode</h1><span class="sub">${C.i + 1} of ${C.ids.length} · ${C.stats.calls} logged · ${C.stats.interested} interested</span>
+    <div class="right"><button class="btn" id="cm-skip">Skip <span class="kbd">Alt+S</span></button><a class="btn ghost" href="#/call/new">End Session</a></div></div>
   <div class="progress" style="margin-bottom:14px"><i style="width:${(C.i / C.ids.length * 100).toFixed(1)}%"></i></div>
   <div class="callwrap"><div>
     <div class="card"><div class="row">${scoreBar(l)}<span class="badge">${esc(seg(l.segment))}</span>${stageChip(l.stage)}<span class="spacer"></span><a href="#" data-lead="${l.id}" class="small">Open full record →</a></div>
       <h2 class="callname" style="margin-top:8px">${esc(l.name)}</h2>
       <div class="muted">${esc(l.category || '')} · ${esc(l.city || '')}${l.state ? ', ' + esc(l.state) : ''}${l.rating ? ` · ★ ${l.rating}${l.reviews ? ` (${fmtN(l.reviews)})` : ''}` : ''}</div>
-      <div class="row" style="margin:14px 0"><a class="bigphone" href="tel:${esc(l.phone)}">☏ ${esc(l.phone_display)}</a>${l.phone2 ? `<a href="tel:${esc(l.phone2)}" class="muted">alt: ${esc(l.phone2_display)}</a>` : ''}
-        <span class="spacer"></span>${l.wa ? '<button class="btn wa" id="cm-wa">💬 WhatsApp <span class="kbd" style="background:#ffffff33;color:#fff;border:0">Alt+W</span></button>' : ''}${l.email ? '<button class="btn" id="cm-mail">✉ Email</button>' : ''}</div>
-      ${l.contact_person ? `<div>👤 Ask for <b>${esc(l.contact_person)}</b>${l.designation ? ' (' + esc(l.designation) + ')' : ''}</div>` : '<div class="muted small">Ask for the owner / purchase manager and note their name below.</div>'}
+      <div class="row" style="margin:14px 0"><a class="bigphone" href="tel:${esc(l.phone)}"><i class="ico ico-phone"></i> ${esc(l.phone_display)}</a>${l.phone2 ? `<a href="tel:${esc(l.phone2)}" class="muted">alt: ${esc(l.phone2_display)}</a>` : ''}
+        <span class="spacer"></span>${l.wa ? '<button class="btn wa" id="cm-wa"><i class="ico ico-chat"></i> WhatsApp <span class="kbd" style="background:rgba(255,255,255,.22);color:inherit">Alt+W</span></button>' : ''}${l.email ? '<button class="btn" id="cm-mail"><i class="ico ico-mail"></i> Email</button>' : ''}</div>
+      ${l.contact_person ? `<div><i class="ico ico-user" aria-hidden="true"></i> Ask for <b>${esc(l.contact_person)}</b>${l.designation ? ' (' + esc(l.designation) + ')' : ''}</div>` : '<div class="muted small">Ask for the owner / purchase manager and note their name below.</div>'}
       ${l.last_contacted_at ? `<div class="small muted" style="margin-top:4px">Last contact ${ago(l.last_contacted_at)}${l.call_attempts ? ` · <b style="color:var(--amber)">${l.call_attempts} unanswered call(s) in a row</b> — try WhatsApp too?` : ''} · ${planBadge(l, true)}</div>` : ''}
       ${last.length ? `<div style="margin-top:10px">${last.map(a => `<div class="small"><b>${esc(a.type)}${a.outcome ? ' · ' + esc(a.outcome.replace('_', ' ')) : ''}</b> <span class="muted">${ago(a.created_at)}</span> ${esc((a.body || '').slice(0, 160))}</div>`).join('')}</div>` : ''}
     </div>
@@ -999,11 +1025,11 @@ async function callScreen() {
       <div class="form-grid" style="margin-top:6px"><div class="field"><label class="f">Contact person</label><input type="text" id="cm-person" value="${esc(l.contact_person || '')}"></div>
       <div class="field"><label class="f">Monthly hing need (kg)</label><input type="number" id="cm-kg" value="${l.monthly_volume_kg ?? ''}"></div></div>
       <div class="row"><span class="small muted">Follow up:</span><select id="cm-fu">${opt('auto', 'Automatic (based on outcome)')}${opt('none', 'No follow-up')}${opt('1', 'Tomorrow')}${opt('3', 'In 3 days')}${opt('7', 'In a week')}${opt('30', 'In a month')}${opt('custom', 'Pick date…')}</select>
-      <input type="datetime-local" id="cm-fudt" hidden><span class="spacer"></span><button class="btn pri lg" id="cm-save">Save &amp; next <span class="kbd" style="background:#ffffff33;color:#fff;border:0">Ctrl+Enter</span></button></div>
+      <input type="datetime-local" id="cm-fudt" hidden><span class="spacer"></span><button class="btn pri lg" id="cm-save">Save &amp; Next <span class="kbd" style="background:rgba(255,255,255,.22);color:inherit">Ctrl+Enter</span></button></div>
     </div></div>
-    <div><div class="card"><h3>Call script <small>${esc(seg(l.segment))}</small></h3>${sr.tips ? `<div class="notice info small">${esc(sr.tips)}</div>` : ''}<div class="script">${esc(sr.script || 'Add a call script in Email campaigns → Templates (channel: call script).')}</div></div>
-    ${l.description ? `<div class="card" style="margin-top:12px"><h3>About them</h3><div class="small muted" style="max-height:160px;overflow:auto">${esc(l.description)}</div></div>` : ''}
-    <div class="card why" style="margin-top:12px"><h3>Why they're in your queue</h3><ul>${(l.score_breakdown || []).slice(0, 8).map(x => `<li><span>${esc(x[0])}</span><span class="p ${x[1] < 0 ? 'neg' : 'pos'}">${x[1] > 0 ? '+' : ''}${x[1]}</span></li>`).join('')}</ul></div></div></div>`;
+    <div><div class="card"><h3>Call Script <small>${esc(seg(l.segment))}</small></h3>${sr.tips ? `<div class="notice info small">${esc(sr.tips)}</div>` : ''}<div class="script">${esc(sr.script || 'Add a call script in Email campaigns → Templates (channel: call script).')}</div></div>
+    ${l.description ? `<div class="card" style="margin-top:12px"><h3>About Them</h3><div class="small muted" style="max-height:160px;overflow:auto">${esc(l.description)}</div></div>` : ''}
+    <div class="card why" style="margin-top:12px"><h3>Why They're in Your Queue</h3><ul>${(l.score_breakdown || []).slice(0, 8).map(x => `<li><span>${esc(x[0])}</span><span class="p ${x[1] < 0 ? 'neg' : 'pos'}">${x[1] > 0 ? '+' : ''}${x[1]}</span></li>`).join('')}</ul></div></div></div>`;
   let outcome = null;
   const pick = k => { outcome = outcome === k ? null : k; $$('#cm-out .chip').forEach(x => x.classList.toggle('on', x.dataset.o === outcome)); };
   $$('#cm-out .chip').forEach(c => c.onclick = () => pick(c.dataset.o));
@@ -1031,7 +1057,7 @@ async function callScreen() {
 // =================================================================== TASKS / FOLLOW-UPS
 routes.tasks = async (scope = 'today') => {
   const m = $('#main');
-  m.innerHTML = `<div class="page-h"><h1>Follow-ups</h1><div class="right"><a class="btn pri" href="#/call/new">☏ Call due follow-ups</a></div></div>
+  m.innerHTML = `<div class="page-h"><h1>Follow-Ups</h1><div class="right"><a class="btn pri" href="#/call/new"><i class="ico ico-phone"></i> Call Due Follow-Ups</a></div></div>
   <div class="tabs">${[['today', 'Due today'], ['overdue', 'Overdue'], ['upcoming', 'Upcoming'], ['done', 'Done']].map(([k, l]) => `<a href="#/tasks/${k}" class="${scope === k ? 'on' : ''}">${l}</a>`).join('')}</div><div id="t-list"></div>`;
   const r = await api('/api/tasks?scope=' + scope);
   $('#t-list').innerHTML = r.rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th></th><th>Due</th><th>Task</th><th>Lead</th><th>Phone</th><th></th></tr></thead><tbody>${r.rows.map(t => `<tr>
@@ -1039,11 +1065,12 @@ routes.tasks = async (scope = 'today') => {
     <td class="small" style="${!t.done && dt(t.due_at) < new Date() ? 'color:var(--red);font-weight:600' : ''}">${fmtDate(t.due_at)}<div class="muted">${ago(t.due_at)}</div></td>
     <td>${esc(t.title)}</td>
     <td>${t.lead_id ? `<span class="nm" data-lead="${t.lead_id}">${esc(t.lead_name || '')}</span><div class="sub">${t.grade ? gradeChip(t) : ''} ${esc(t.city || '')} ${t.stage ? stageChip(t.stage) : ''}</div>` : ''}</td>
-    <td class="small">${t.phone ? `<a href="tel:${esc(t.phone)}">${esc(t.phone_display)}</a>` : ''} ${t.wa ? `<a href="${esc(t.wa)}" target="_blank">💬</a>` : ''}</td>
-    <td>${t.done ? '' : `<button class="btn sm" data-snooze="${t.id}">+1 day</button>`} <button class="btn sm ghost" data-del="${t.id}">×</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="card empty">Nothing here. 👍</div>';
+    <td class="small">${t.phone ? `<a href="tel:${esc(t.phone)}">${esc(t.phone_display)}</a>` : ''} ${t.wa ? `<a href="${esc(t.wa)}" target="_blank"><i class="ico ico-chat"></i> </a>` : ''}</td>
+    <td>${t.done ? '' : `<button class="btn sm" data-snooze="${t.id}">+1 Day</button>`} <button class="btn sm ghost" data-del="${t.id}">×</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="card empty"><b>All Done</b>No tasks here.</div>';
   $$('[data-done]').forEach(c => c.onchange = async () => { await api(`/api/tasks/${c.dataset.done}`, { method: 'PATCH', body: { done: c.checked } }); routes.tasks(scope); refreshBadges(); });
   $$('[data-snooze]').forEach(b => b.onclick = async () => { const d = new Date(Date.now() + 86400000); d.setHours(11, 0, 0, 0); await api(`/api/tasks/${b.dataset.snooze}`, { method: 'PATCH', body: { due_at: localISO(d) } }); routes.tasks(scope); refreshBadges(); });
-  $$('[data-del]').forEach(b => b.onclick = async () => { await api(`/api/tasks/${b.dataset.del}`, { method: 'DELETE' }); routes.tasks(scope); refreshBadges(); });
+  $$('[data-del]').forEach(b => { b.setAttribute('aria-label', 'Delete task'); b.onclick = () => undoable('Task deleted', 'task' + b.dataset.del, `/api/tasks/${b.dataset.del}`, b.closest('tr'), refreshBadges); });
+  hidePending($('#main'));
 };
 
 // =================================================================== EMAIL CAMPAIGNS
@@ -1051,12 +1078,12 @@ routes.email = async (tab = 'sequences') => {
   const m = $('#main');
   const st = await api('/api/settings'); const es = st.email;
   const log = await api('/api/email/log');
-  m.innerHTML = `<div class="page-h"><h1>Email campaigns</h1><span class="sub">Sent from your own mailbox, at a human pace</span></div>
+  m.innerHTML = `<div class="page-h"><h1>Email Campaigns</h1><span class="sub">Sent from your own mailbox, at a human pace</span></div>
   ${log.alert ? `<div class="notice warn">${esc(log.alert)}</div>` : ''}
   ${!es.username ? `<div class="notice warn">Your mailbox is not connected yet. <a href="#/settings/email">Connect Gmail / Zoho / Outlook →</a> You can still build templates and sequences now.</div>` : ''}
   <div class="card" style="margin-bottom:14px"><div class="row"><label class="check" style="font-weight:600"><input type="checkbox" id="em-on" ${es.sending_enabled ? 'checked' : ''} ${es.username ? '' : 'disabled'}> Automatic sending ${es.sending_enabled ? '<span class="badge" style="background:var(--greenbg);color:var(--green)">ON</span>' : '<span class="badge">paused</span>'}</label>
     <span class="muted small">${log.sent_today}/${log.limit} sent today${log.ramp && log.limit < log.target ? ` (warming up → ${log.target}/day)` : ''} · window ${esc(es.window_start)}–${esc(es.window_end)} · ${es.min_gap_sec}–${es.max_gap_sec}s apart · stops on reply</span>
-    <span class="spacer"></span><button class="btn sm" id="em-next" ${es.username ? '' : 'disabled'}>Send next due email now</button><button class="btn sm" id="em-inbox" ${es.username ? '' : 'disabled'}>Check inbox for replies</button><a class="btn sm ghost" href="#/settings/email">Settings</a></div></div>
+    <span class="spacer"></span><button class="btn sm" id="em-next" ${es.username ? '' : 'disabled'}>Send Next Due Email Now</button><button class="btn sm" id="em-inbox" ${es.username ? '' : 'disabled'}>Check Inbox for Replies</button><a class="btn sm ghost" href="#/settings/email">Settings</a></div></div>
   <div class="tabs">${[['sequences', 'Sequences'], ['templates', 'Templates'], ['outbox', 'Sent'], ['replies', 'Replies']].map(([k, l]) => `<a href="#/email/${k}" class="${tab === k ? 'on' : ''}">${l}</a>`).join('')}</div><div id="em-body"></div>`;
   $('#em-on').onchange = async e => {
     if (e.target.checked && !(await confirmBox(`Start sending? Up to <b>${es.daily_limit}</b> emails per day will go out from <b>${esc(es.from_email || es.username)}</b> to leads in active sequences, between ${es.window_start} and ${es.window_end}.`, 'Start sending'))) { e.target.checked = false; return; }
@@ -1078,11 +1105,11 @@ routes.email = async (tab = 'sequences') => {
 async function seqTab(body) {
   const [seqs, tpls] = await Promise.all([api('/api/sequences'), api('/api/templates')]);
   const tname = id => id === 'auto' ? 'Best intro for their segment (auto)' : ((tpls.rows.find(t => t.id == id) || {}).name || '(deleted template)');
-  body.innerHTML = `<div class="row" style="margin-bottom:10px"><span class="muted small">A sequence is a series of emails. Each lead moves through the steps on its own schedule and stops automatically if they reply, bounce, say STOP, or you mark them Won/Lost.</span><span class="spacer"></span><button class="btn pri" id="sq-new">+ New sequence</button></div>
+  body.innerHTML = `<div class="row" style="margin-bottom:10px"><span class="muted small">A sequence is a series of emails. Each lead moves through the steps on its own schedule and stops automatically if they reply, bounce, say STOP, or you mark them Won/Lost.</span><span class="spacer"></span><button class="btn pri" id="sq-new"><i class="ico ico-plus"></i> New Sequence</button></div>
   ${seqs.rows.map(s => `<div class="card" style="margin-bottom:12px"><div class="row"><h3 style="margin:0">${esc(s.name)}</h3>${s.active ? '<span class="badge" style="background:var(--greenbg);color:var(--green)">active</span>' : '<span class="badge">paused</span>'}
     <span class="spacer"></span>${Object.entries(s.stats).map(([k, v]) => `<span class="badge">${v} ${esc(k)}</span>`).join(' ')}</div>
     <div class="steps-list" style="margin-top:10px">${s.steps.map((st, i) => `<div class="step"><b>Day ${st.day}</b><span class="muted">→</span>${esc(tname(st.template_id))}</div>`).join('')}</div>
-    <div class="row"><button class="btn sm pri" data-enr="${s.id}">+ Add leads</button><button class="btn sm" data-view="${s.id}">View leads</button><button class="btn sm" data-edit="${s.id}">Edit</button>
+    <div class="row"><button class="btn sm pri" data-enr="${s.id}"><i class="ico ico-plus"></i> Add Leads</button><button class="btn sm" data-view="${s.id}">View Leads</button><button class="btn sm" data-edit="${s.id}">Edit</button>
     <button class="btn sm" data-tog="${s.id}">${s.active ? 'Pause' : 'Activate'}</button><span class="spacer"></span><button class="btn sm red" data-del="${s.id}">Delete</button></div></div>`).join('')}`;
   $('#sq-new').onclick = () => seqEditor(null, tpls.rows);
   $$('[data-edit]').forEach(b => b.onclick = () => seqEditor(seqs.rows.find(s => s.id == b.dataset.edit), tpls.rows));
@@ -1093,7 +1120,7 @@ async function seqTab(body) {
     const r = await api(`/api/sequences/${b.dataset.view}/enrollments`);
     const box = document.createElement('div');
     box.innerHTML = r.rows.length ? `<table class="tbl"><thead><tr><th>Lead</th><th>Email</th><th>Status</th><th>Step</th><th>Next send</th><th></th></tr></thead><tbody>${r.rows.map(e => `<tr><td><span class="nm" data-lead="${e.lead_id}">${esc(e.name)}</span></td><td class="small">${esc(e.email || '')}</td><td><span class="badge">${esc(e.status)}</span></td><td>${e.step_index + 1}</td><td class="small">${e.status === 'active' ? fmtDate(e.next_send_at) : ''}</td><td>${e.status === 'active' ? `<button class="btn sm" data-es="${e.id}">Stop</button>` : ['stopped', 'error'].includes(e.status) ? `<button class="btn sm" data-er="${e.id}">Resume</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No leads in this sequence yet</div>';
-    const bg = modal('Leads in sequence', box, [], true);
+    const bg = modal('Leads in Sequence', box, [], true);
     $$('[data-es]', box).forEach(x => x.onclick = async () => { await api(`/api/enrollments/${x.dataset.es}/stop`, { body: {} }); bg.remove(); toast('Stopped'); });
     $$('[data-er]', box).forEach(x => x.onclick = async () => { await api(`/api/enrollments/${x.dataset.er}/resume`, { body: {} }); bg.remove(); toast('Resumed'); });
   });
@@ -1105,7 +1132,7 @@ function seqEditor(s, tpls) {
   const draw = () => {
     box.innerHTML = `<div class="field"><label class="f">Name</label><input type="text" id="sq-name" value="${esc(s.name)}"></div>
     <div class="steps-list">${s.steps.map((st, i) => `<div class="step"><span>Day</span><input type="number" min="0" value="${st.day}" data-day="${i}" style="width:70px"><select data-tpl="${i}" style="flex:1">${opt('auto', 'Best intro for their segment (auto)', st.template_id)}${etpl.map(t => opt(t.id, t.name, st.template_id)).join('')}</select><button class="btn sm ghost" data-rm="${i}">×</button></div>`).join('')}</div>
-    <button class="btn sm" id="sq-add">+ Add step</button><p class="small muted">Day = days after the lead was added to the sequence. Follow-ups are sent as replies in the same email thread.</p>`;
+    <button class="btn sm" id="sq-add"><i class="ico ico-plus"></i> Add Step</button><p class="small muted">Day = days after the lead was added to the sequence. Follow-ups are sent as replies in the same email thread.</p>`;
     $$('[data-day]', box).forEach(el => el.oninput = () => s.steps[+el.dataset.day].day = +el.value);
     $$('[data-tpl]', box).forEach(el => el.onchange = () => s.steps[+el.dataset.tpl].template_id = el.value === 'auto' ? 'auto' : +el.value);
     $$('[data-rm]', box).forEach(el => el.onclick = () => { s.steps.splice(+el.dataset.rm, 1); draw(); });
@@ -1125,15 +1152,15 @@ function quickEnroll(seqId) {
     <div id="qe-count" class="muted"></div>`;
   let ids = [];
   const count = async () => { const p = { grade: $('#qe-grade', box).value, segment: $('#qe-seg', box).value, city: $('#qe-city', box).value, stage: $('#qe-stage', box).value, has_email: '1', ids_only: '1' }; const r = await api('/api/leads?' + new URLSearchParams(Object.fromEntries(Object.entries(p).filter(([, v]) => v)))); ids = r.ids; $('#qe-count', box).textContent = `${ids.length} lead(s) with email match`; };
-  modal('Add leads to sequence', box, [{ label: 'Cancel' }, { label: 'Add', cls: 'pri', onClick: async () => { if (!ids.length) { toast('No leads match', true); return false; } const r = await api('/api/leads/bulk', { body: { ids, action: 'enroll', value: seqId } }); toast(`${r.added} added, ${r.skipped} skipped (already in / no email / opted out)`); routes.email('sequences'); } }]);
+  modal('Add Leads to Sequence', box, [{ label: 'Cancel' }, { label: 'Add', cls: 'pri', onClick: async () => { if (!ids.length) { toast('No leads match', true); return false; } const r = await api('/api/leads/bulk', { body: { ids, action: 'enroll', value: seqId } }); toast(`${r.added} added, ${r.skipped} skipped (already in / no email / opted out)`); routes.email('sequences'); } }]);
   $$('select', box).forEach(s => s.onchange = count); count();
 }
 async function tplTab(body) {
   const tpls = (await api('/api/templates')).rows;
   const ch = { email: 'Email', whatsapp: 'WhatsApp', call_script: 'Call script' };
-  body.innerHTML = `<div class="grid g-side"><div>${Object.keys(ch).map(c => `<div class="card" style="margin-bottom:12px"><h3>${ch[c]} templates</h3>${tpls.filter(t => t.channel === c).map(t => `<div class="contact-line" style="border-bottom:1px solid #f1ebe3"><a href="#" data-t="${t.id}"><b>${esc(t.name)}</b></a>${t.market ? `<span class="badge">${t.market === 'india' ? '🇮🇳' : '🌍'}</span>` : ''}<span class="small muted">${t.segment ? esc(t.segment.split(',').map(seg).join(', ')) : 'all segments'}</span></div>`).join('') || '<div class="muted small">None yet</div>'}</div>`).join('')}
-    <button class="btn pri" id="tp-new">+ New template</button></div>
-    <div class="card"><h3>Personalisation variables</h3><div class="small">Write <span class="mono">{{ variable }}</span> to insert details. <span class="mono">{Hi|Hello|Namaste}</span> picks one at random (spintax) so every email is slightly different.<br><br>
+  body.innerHTML = `<div class="grid g-side"><div>${Object.keys(ch).map(c => `<div class="card" style="margin-bottom:12px"><h3>${ch[c]} templates</h3>${tpls.filter(t => t.channel === c).map(t => `<div class="contact-line" style="box-shadow:inset 0 -.5px 0 var(--separator)"><a href="#" data-t="${t.id}"><b>${esc(t.name)}</b></a>${t.market ? `<span class="badge">${t.market === 'india' ? 'India' : 'Global'}</span>` : ''}<span class="small muted">${t.segment ? esc(t.segment.split(',').map(seg).join(', ')) : 'all segments'}</span></div>`).join('') || '<div class="muted small">None yet</div>'}</div>`).join('')}
+    <button class="btn pri" id="tp-new"><i class="ico ico-plus"></i> New Template</button></div>
+    <div class="card"><h3>Personalisation Variables</h3><div class="small">Write <span class="mono">{{ variable }}</span> to insert details. <span class="mono">{Hi|Hello|Namaste}</span> picks one at random (spintax) so every email is slightly different.<br><br>
     ${[...S.meta.template_vars, 'country'].map(v => `<span class="badge mono" style="margin:2px">{{ ${v} }}</span>`).join('')}
     <br><br><b>hook</b> is a ready-made sentence for the lead's segment (edit them in Settings → Email hooks). <b>ai_line</b> asks your local AI model to write an opening line from their website (needs Local AI on).<br><br>
     Conditions work too: <span class="mono">{% if lead.city %}in {{ lead.city }}{% endif %}</span></div></div></div>`;
@@ -1146,7 +1173,7 @@ function tplEditor(t) {
   const box = document.createElement('div');
   box.innerHTML = `<div class="grid g2"><div><div class="form-grid"><div class="field"><label class="f">Name</label><input type="text" id="tp-name" value="${esc(t.name)}"></div>
     <div class="field"><label class="f">Channel</label><select id="tp-ch">${opt('email', 'Email', t.channel)}${opt('whatsapp', 'WhatsApp', t.channel)}${opt('call_script', 'Call script', t.channel)}</select></div>
-    <div class="field"><label class="f">Use for leads in</label><select id="tp-mk">${opt('', 'Any market', t.market || '')}${opt('india', '🇮🇳 India', t.market)}${opt('global', '🌍 Outside India', t.market)}</select></div></div>
+    <div class="field"><label class="f">Use for leads in</label><select id="tp-mk">${opt('', 'Any market', t.market || '')}${opt('india', 'India', t.market)}${opt('global', 'Outside India', t.market)}</select></div></div>
     <div class="field"><label class="f">Use for segments (none = all)</label><div class="chips" id="tp-segs">${S.meta.segments.map(s => `<span class="chip ${segs.has(s.key) ? 'on' : ''}" data-s="${s.key}">${esc(s.label)}</span>`).join('')}</div></div>
     <div class="field" id="tp-subjf"><label class="f">Subject</label><input type="text" id="tp-subj" value="${esc(t.subject || '')}"></div>
     <div class="field"><label class="f">Body</label><textarea id="tp-body" rows="16" class="mono" style="font-size:12.5px">${esc(t.body || '')}</textarea></div></div>
@@ -1165,10 +1192,10 @@ function tplEditor(t) {
 }
 
 // =================================================================== KEYWORDS & CITIES
-const MKT = { india: '🇮🇳 India', global: '🌍 Global', both: 'Both' };
+const MKT = { india: 'India', global: 'Global', both: 'Both' };
 routes.keywords = async (tab = 'keywords') => {
   const m = $('#main');
-  m.innerHTML = `<div class="page-h"><h1>Keywords &amp; cities</h1><span class="sub">What the lead finder searches for, and where</span></div>
+  m.innerHTML = `<div class="page-h"><h1>Keywords &amp; Cities</h1><span class="sub">What the lead finder searches for, and where</span></div>
   <div class="tabs"><a href="#/keywords/keywords" class="${tab === 'keywords' ? 'on' : ''}">Keywords</a><a href="#/keywords/cities" class="${tab === 'cities' ? 'on' : ''}">Cities &amp; areas</a></div><div id="kc"></div>`;
   return tab === 'cities' ? citiesTab($('#kc')) : keywordsTab($('#kc'));
 };
@@ -1178,7 +1205,7 @@ async function keywordsTab(box) {
   box.innerHTML = `<div class="grid g-side"><div>
     <div class="filters"><input type="search" id="kw-q" placeholder="Search keywords…" style="width:220px"><select id="kw-fm">${opt('', 'All markets', S.kwMkt)}${Object.entries(MKT).map(([k, v]) => opt(k, v, S.kwMkt)).join('')}</select><span class="muted small" id="kw-n"></span></div>
     <div class="tbl-wrap"><table class="tbl"><thead><tr><th>On</th><th>Keyword</th><th>Market</th><th>Segment</th><th>Priority</th><th>Last searched</th><th></th></tr></thead><tbody id="kw-body"></tbody></table></div></div>
-  <div class="card"><h3>Add missing keywords</h3><textarea id="kw-new" rows="6" placeholder="One per line, e.g.&#10;jain food caterers&#10;sambar powder manufacturer&#10;indian grocery wholesale"></textarea>
+  <div class="card"><h3>Add Missing Keywords</h3><textarea id="kw-new" rows="6" placeholder="One per line, e.g.&#10;jain food caterers&#10;sambar powder manufacturer&#10;indian grocery wholesale"></textarea>
     <div class="form-grid" style="margin-top:8px"><div class="field"><label class="f">Market</label><select id="kw-mk">${Object.entries(MKT).map(([k, v]) => opt(k, v, 'india')).join('')}</select></div>
     <div class="field"><label class="f">Priority</label><select id="kw-pr">${opt(1, 'Top')}${opt(2, 'Good')}${opt(3, 'Extra')}</select></div>
     <div class="field full"><label class="f">Segment (helps classify &amp; score what it finds)</label><select id="kw-seg">${segOptions('other')}</select></div></div>
@@ -1211,7 +1238,7 @@ async function citiesTab(box) {
     <div class="filters"><select id="ct-c">${countries.map(c => opt(c, `${c} (${rows.filter(r => r.country === c).length})`, S.cityC)).join('')}</select>
       <select id="ct-st"></select><input type="search" id="ct-q" placeholder="Search…" style="width:200px"></div>
     <div class="tbl-wrap"><table class="tbl"><thead><tr><th>On</th><th>Search as</th><th>City</th><th>Region</th><th>Priority</th><th></th></tr></thead><tbody id="ct-body"></tbody></table></div></div>
-  <div class="card"><h3>Add missing cities or areas</h3><div class="field"><label class="f">Country</label><input type="text" id="ct-country" list="ct-countries" value="${esc(S.cityC)}"><datalist id="ct-countries">${S.meta.countries.map(c => `<option value="${esc(c)}">`).join('')}</datalist></div>
+  <div class="card"><h3>Add Missing Cities or Areas</h3><div class="field"><label class="f">Country</label><input type="text" id="ct-country" list="ct-countries" value="${esc(S.cityC)}"><datalist id="ct-countries">${S.meta.countries.map(c => `<option value="${esc(c)}">`).join('')}</datalist></div>
     <div class="field"><label class="f">Cities / areas — one per line</label><textarea id="ct-new" rows="6" placeholder="Leicester&#10;Wembley, London&#10;Kirti Nagar, Delhi"></textarea></div>
     <div class="form-grid"><div class="field"><label class="f">Region / state (optional)</label><input type="text" id="ct-region"></div><div class="field"><label class="f">Priority</label><select id="ct-tier">${opt(1, 'Top')}${opt(2, 'Good')}${opt(3, 'Extra')}</select></div></div>
     <button class="btn pri" id="ct-add">Add</button>
@@ -1248,19 +1275,19 @@ async function citiesTab(box) {
 routes.import = async () => {
   const m = $('#main');
   const bm = `javascript:(function(){var u='http://localhost:${S.meta.port}/capture';var w=window.open(u,'leaddesk_capture','width=820,height=680');var d={html:document.documentElement.outerHTML,url:location.href,title:document.title};var sent=false;function h(e){if(e.data==='leaddesk-ready'&&!sent){sent=true;w.postMessage(d,'*');}}window.addEventListener('message',h);var n=0;var t=setInterval(function(){n++;if(sent||n>60){clearInterval(t);return;}try{w.postMessage({ping:1},'*')}catch(e){}},250);})();`;
-  m.innerHTML = `<div class="page-h"><h1>Import &amp; capture</h1></div>
+  m.innerHTML = `<div class="page-h"><h1>Import &amp; Capture</h1></div>
   <div class="grid g2">
-    <div class="card"><h3>📥 Capture from any page you're browsing</h3>
-      <p>Drag this button to your browser's bookmarks bar:</p><p><a class="bookmarklet" href="${esc(bm)}" onclick="event.preventDefault();alert('Drag me to your bookmarks bar, then click it while viewing an IndiaMART, JustDial, TradeIndia or Google Maps page.')">📥 Send to LeadDesk</a></p>
+    <div class="card"><h3><i class="ico ico-download"></i> Capture from any page you're browsing</h3>
+      <p>Drag this button to your browser's bookmarks bar:</p><p><a class="bookmarklet" href="${esc(bm)}" onclick="event.preventDefault();alert('Drag me to your bookmarks bar, then click it while viewing an IndiaMART, JustDial, TradeIndia or Google Maps page.')"><i class="ico ico-download"></i> Send to LeadDesk</a></p>
       <ol class="small" style="padding-left:18px"><li>Open IndiaMART / JustDial / TradeIndia / Google Maps (or any business website) in your normal browser, logged in as usual.</li>
-      <li>Search and scroll so the results you want are on screen.</li><li>Click <b>📥 Send to LeadDesk</b> — a small window shows the businesses found; click Save.</li></ol>
+      <li>Search and scroll so the results you want are on screen.</li><li>Click <b><i class="ico ico-download"></i> Send to LeadDesk</b> — a small window shows the businesses found; click Save.</li></ol>
       <p class="small muted">This is the most reliable way to collect leads from sites that block automated searches: you browse normally, LeadDesk just reads the page you are already looking at. Keep LeadDesk running while you use it.</p></div>
-    <div class="card"><h3>⇪ Import Excel / CSV</h3><p class="small muted">Your old lead lists, call sheets, or exports from other tools. Columns like Name / Company, Phone / Mobile, Email, City, Address, Website, GST are detected automatically. Duplicates are merged.</p>
+    <div class="card"><h3><i class="ico ico-upload"></i> Import Excel / CSV</h3><p class="small muted">Your old lead lists, call sheets, or exports from other tools. Columns like Name / Company, Phone / Mobile, Email, City, Address, Website, GST are detected automatically. Duplicates are merged.</p>
       <input type="file" id="im-file" accept=".csv,.xlsx,.xlsm"><div class="row" style="margin-top:8px"><input type="text" id="im-tag" placeholder="Tag these leads (optional), e.g. old-list-2025" style="flex:1"><button class="btn pri" id="im-go">Import</button></div><div id="im-res" class="small" style="margin-top:8px"></div></div>
-    <div class="card"><h3>📋 Paste text</h3><p class="small muted">Select a results page (Ctrl+A), copy (Ctrl+C) and paste here — or paste any list of businesses. Each block with a phone number or email becomes a lead.</p>
+    <div class="card"><h3><i class="ico ico-copy"></i> Paste text</h3><p class="small muted">Select a results page (Ctrl+A), copy (Ctrl+C) and paste here — or paste any list of businesses. Each block with a phone number or email becomes a lead.</p>
       <textarea id="pa-text" rows="9" placeholder="Shree Ganesh Masala&#10;Naya Bazar, Delhi&#10;98100 11223&#10;&#10;Kumar Hing Bhandar ..."></textarea>
       <div class="row" style="margin-top:8px"><input type="text" id="pa-city" placeholder="City (if not in the text)"><span class="spacer"></span><button class="btn" id="pa-prev">Preview</button><button class="btn pri" id="pa-go">Import</button></div><div id="pa-res" class="small" style="margin-top:8px"></div></div>
-    <div class="card"><h3>⧉ Clean up duplicates</h3><p class="small muted">The same business often appears on Google Maps, IndiaMART and JustDial. LeadDesk merges matches automatically by phone, email, website, and name + city. Use this to review anything that slipped through.</p><button class="btn" id="dup-go">Find duplicates</button></div>
+    <div class="card"><h3><i class="ico ico-merge"></i> Clean up duplicates</h3><p class="small muted">The same business often appears on Google Maps, IndiaMART and JustDial. LeadDesk merges matches automatically by phone, email, website, and name + city. Use this to review anything that slipped through.</p><button class="btn" id="dup-go">Find Duplicates</button></div>
   </div>`;
   $('#im-go').onclick = async () => {
     const f = $('#im-file').files[0]; if (!f) { toast('Choose a file first', true); return; }
@@ -1277,7 +1304,7 @@ routes.import = async () => {
 routes.settings = async (tab = 'profile') => {
   const m = $('#main');
   const s = await api('/api/settings');
-  const basic = [['profile', 'Business profile'], ['email', 'Email'], ['phone', '📱 Phone app'], ['backup', 'Backup']];
+  const basic = [['profile', 'Business profile'], ['email', 'Email'], ['phone', 'Phone App'], ['backup', 'Backup']];
   const adv = [['finding', 'Lead finding'], ['scoring', 'Lead scoring'], ['hooks', 'Email hooks'], ['ai', 'Local AI']];
   if (adv.some(([k]) => k === tab)) setAdv(true);
   const tabs = S.adv ? [...basic.slice(0, 3), ...adv, basic[3]] : basic;
@@ -1291,14 +1318,14 @@ routes.settings = async (tab = 'profile') => {
   const saveBtn = (grp, after) => { $('#save', box).onclick = async () => { await api('/api/settings/' + grp, { body: collect(grp) }); toast('Saved'); S.meta = (await api('/api/meta')); $('#brand-co').textContent = S.meta.profile.company || 'Lead engine'; if (after) after(); }; };
   if (tab === 'phone') return phoneTab(box);
   if (tab === 'profile') {
-    box.innerHTML = `<div class="card"><h3>Your business</h3><p class="small muted">Used in email templates, WhatsApp messages and call scripts.</p><div class="form-grid">
+    box.innerHTML = `<div class="card"><h3>Your Business</h3><p class="small muted">Used in email templates, WhatsApp messages and call scripts.</p><div class="form-grid">
       ${inp('profile', 'company', 'Company name')}${inp('profile', 'sender_name', 'Your name')}${inp('profile', 'phone', 'Phone / WhatsApp')}${inp('profile', 'email', 'Business email')}
       ${inp('profile', 'website', 'Website')}${inp('profile', 'city', 'City')}<div class="full">${inp('profile', 'products', 'What you sell (one line)', 'text', 'e.g. "Hing Powder, Hing Dana and Hing Premium"')}</div></div><button class="btn pri" id="save">Save</button></div>`;
     saveBtn('profile');
   }
   if (tab === 'email') {
     const e = s.email;
-    box.innerHTML = `<div class="card"><h3>Connect your mailbox</h3>
+    box.innerHTML = `<div class="card"><h3>Connect Your Mailbox</h3>
       <div class="notice info small"><b>Gmail:</b> turn on 2-Step Verification, then create an <b>App password</b> (Google Account → Security → App passwords) and paste it below — not your normal password.<br><b>Zoho Mail (India):</b> use smtp.zoho.in; if you have 2FA, create an app-specific password in Zoho Accounts.<br>Your password stays in the local database on this laptop only.</div>
       <div class="form-grid"><div class="field"><label class="f">Provider</label><select id="prov">${Object.keys(s.presets).map(p => opt(p, { gmail: 'Gmail / Google Workspace', zoho_in: 'Zoho Mail (India, .in)', zoho: 'Zoho Mail (.com)', outlook: 'Outlook / Microsoft 365', custom: 'Other (custom SMTP)' }[p], e.provider)).join('')}</select></div><div></div>
       ${inp('email', 'username', 'Your email address')}${inp('email', 'password', 'App password', 'password')}
@@ -1313,7 +1340,7 @@ routes.settings = async (tab = 'profile') => {
       ${inp('email', 'window_start', 'Send from (e.g. 10:00)')}${inp('email', 'window_end', 'Send until (e.g. 18:30)')}
       <div class="field full"><label class="f">Send on</label><div class="chips">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d, i) => `<label class="chip"><input type="checkbox" class="sday" value="${i}" ${(e.send_days || []).map(Number).includes(i) ? 'checked' : ''}> ${d}</label>`).join('')}</div></div>
       <div class="full">${inp('email', 'optout_text', 'Opt-out line (added to every email as {{ optout }})')}</div>${inp('email', 'default_greeting', 'Greeting when no contact name is known')}</div></details>
-      <div class="row" style="margin-top:12px"><button class="btn pri" id="save">Save</button><button class="btn" id="etest">Save &amp; test connection</button><span id="eres" class="small"></span></div></div>`;
+      <div class="row" style="margin-top:12px"><button class="btn pri" id="save">Save</button><button class="btn" id="etest">Save &amp; Test Connection</button><span id="eres" class="small"></span></div></div>`;
     $('#prov').onchange = ev => { const p = s.presets[ev.target.value] || {}; Object.entries(p).forEach(([k, v]) => { const el = $(`[data-g=email][data-k=${k}]`, box); if (el) el.value = v; }); };
     const save = async () => { const o = collect('email'); o.provider = $('#prov').value; o.send_days = $$('.sday', box).filter(x => x.checked).map(x => +x.value); if (!o.from_name) o.from_name = s.profile.sender_name; await api('/api/settings/email', { body: o }); toast('Saved'); };
     $('#save').onclick = save;
@@ -1340,14 +1367,14 @@ routes.settings = async (tab = 'profile') => {
   }
   if (tab === 'scoring') {
     const sc = s.scoring, rc = sc.reputation;
-    box.innerHTML = `<div class="card"><h3>How leads are scored (0–100)</h3><p class="small">
+    box.innerHTML = `<div class="card"><h3>How Leads Are Scored (0–100)</h3><p class="small">
       <b>Fit (up to 40)</b> — segment weight below + size signals (Pvt Ltd, factory, chains, TrustSEAL, ISO/FSSAI) + hing-relevant words on their website/listing + priority city + GST + found on several directories. <i>Google-Maps-only leads aren't marked down for the GST / directory points that were never checked: their Fit is judged out of what Maps can show.</i><br>
       <b>Reputation (up to 11)</b> — a small part, by research: star rating <i>and</i> number of reviews, from Google Maps first (else JustDial / IndiaMART).<br>
       <b>Reachability (up to 15)</b> — mobile/WhatsApp, company email, website, named contact person.<br>
       <b>Engagement (−30 to +30)</b> — stage reached and responses: interested, sample requested, replies; minus for not interested, wrong number, repeated no-answers.<br>
       Grades: <b>A</b> ≥ ${sc.thresholds.A}, <b>B</b> ≥ ${sc.thresholds.B}, <b>C</b> ≥ ${sc.thresholds.C}, else D.<br>
       <b>First, a gate: is it a hing buyer?</b> Judged from the business’s own Google category, name and description — never from the keyword searched. Another trade (cement, furniture, pharmacy, clinic, salon…) → grade D. Unclear (“Pharmaceutical company”, no type listed) → at most C. A general “Manufacturer / Wholesaler” found by a food search → at most B until a call confirms. Change any lead with “Hing buyer? Yes / No” on the lead.</p></div>
-      <div class="card" style="margin-top:12px"><h3>Reputation: stars + reviews</h3>
+      <div class="card" style="margin-top:12px"><h3>Reputation: Stars + Reviews</h3>
       <p class="small muted">Review count shows how busy (and how big a hing buyer) a business is, so it earns points on a rising curve: 10 → 100 → 1,000 reviews each add a similar step. Factories, wholesalers and importers get few Google reviews even when large, so they reach full points much sooner than shops and restaurants. Stars are <b>smoothed</b>: every business starts with a few imaginary average reviews, so 5.0★ from 3 reviews can't beat 4.5★ from 900.</p>
       <div class="form-grid">
         <div class="field"><label class="f">Max points for review count</label><input type="number" data-r="volume_max" value="${rc.volume_max}" min="0" max="20"></div>
@@ -1361,11 +1388,11 @@ routes.settings = async (tab = 'profile') => {
         <div class="field"><label class="f">…at rating</label><input type="number" step="0.1" data-r="prior_rating" value="${rc.prior_rating}"></div>
       </div>
       <div class="small"><b>Examples with these settings</b></div><table class="tbl" id="rep-ex" style="margin-top:6px"></table></div>
-      <div class="card" style="margin-top:12px"><h3>Segment weights <small>0–30: how valuable each type of buyer is for you</small></h3>
+      <div class="card" style="margin-top:12px"><h3>Segment Weights <small>0–30: how valuable each type of buyer is for you</small></h3>
       ${S.meta.segments.map(g => `<div class="hbar"><span class="lab">${esc(g.label)}</span><input type="range" min="0" max="30" value="${sc.segment_weights[g.key] ?? 5}" data-w="${g.key}" style="flex:1"><span class="num" id="wv-${g.key}">${sc.segment_weights[g.key] ?? 5}</span></div>`).join('')}</div>
-      <div class="card" style="margin-top:12px"><h3>Priority cities <small>+3 points (e.g. close to you for delivery)</small></h3><textarea id="sc-cities" rows="3">${esc((sc.priority_cities || []).join(', '))}</textarea>
+      <div class="card" style="margin-top:12px"><h3>Priority Cities <small>+3 points (e.g. close to you for delivery)</small></h3><textarea id="sc-cities" rows="3">${esc((sc.priority_cities || []).join(', '))}</textarea>
       <div class="form-grid" style="margin-top:10px">${['A', 'B', 'C'].map(g => `<div class="field"><label class="f">Grade ${g} from score</label><input type="number" id="th-${g}" value="${sc.thresholds[g]}"></div>`).join('')}</div>
-      <button class="btn pri" id="save">Save &amp; rescore all leads</button></div>`;
+      <button class="btn pri" id="save">Save &amp; Rescore All Leads</button></div>`;
     const readRc = () => { const o = {}; $$('[data-r]', box).forEach(i => o[i.dataset.r] = +i.value); return o; };
     const repPts = (r, n, c, b2b) => {
       if (!r && !n) return [0, 0];
@@ -1389,38 +1416,38 @@ routes.settings = async (tab = 'profile') => {
     };
   }
   if (tab === 'hooks') {
-    box.innerHTML = `<div class="card"><h3>Segment hooks <small>inserted into emails as {{ hook }}</small></h3><p class="small muted">One or two sentences that speak to why <i>that kind of business</i> should care about your hing. This is what makes a template feel personal without AI.</p>
+    box.innerHTML = `<div class="card"><h3>Segment Hooks <small>inserted into emails as {{ hook }}</small></h3><p class="small muted">One or two sentences that speak to why <i>that kind of business</i> should care about your hing. This is what makes a template feel personal without AI.</p>
       ${S.meta.segments.map(g => `<div class="field"><label class="f">${esc(g.label)}</label><textarea data-h="${g.key}" rows="2">${esc(s.hooks[g.key] || '')}</textarea></div>`).join('')}<button class="btn pri" id="save">Save</button></div>`;
     $('#save').onclick = async () => { const h = {}; $$('[data-h]', box).forEach(t => h[t.dataset.h] = t.value); await api('/api/settings/hooks', { body: h }); toast('Saved'); };
   }
   if (tab === 'ai') {
     const st = await api('/api/ai/status', { quiet: true });
-    box.innerHTML = `<div class="card"><h3>Local AI (optional, free, private)</h3>
+    box.innerHTML = `<div class="card"><h3>Local AI (Optional, Free, Private)</h3>
       <p class="small">LeadDesk can use a small AI model running <b>on your own laptop</b> through <a href="https://ollama.com" target="_blank">Ollama</a> — no API keys, no per-email cost, nothing leaves your computer. It writes a personalised first line from the lead's website (<span class="mono">{{ ai_line }}</span>) and can rewrite an email in the compose window.</p>
       <ol class="small"><li>Install Ollama from ollama.com</li><li>Open a terminal and run: <span class="mono">ollama pull ${esc(st.gpu ? st.gpu.recommended : 'qwen2.5:3b')}</span> (≈2 GB; uses your graphics card if you have one)</li><li>Tick “Enable” below and save.</li></ol>
       <div class="notice ${st.reachable ? (st.model_ok ? 'ok' : 'warn') : 'warn'} small">${st.reachable ? `Ollama is running. Models installed: ${esc((st.models || []).join(', ') || 'none')}. ${st.model_ok ? '' : 'The selected model is not installed yet.'}` : 'Ollama is not reachable at the address below (not installed or not running). Everything else in LeadDesk works without it.'}</div>
       ${chk('ai', 'enabled', 'Enable local AI')}<div class="form-grid">${inp('ai', 'url', 'Ollama address')}${inp('ai', 'model', 'Model name', 'text', 'Recommended for this laptop: ' + st.gpu.recommended)}</div>
       <button class="btn pri" id="save">Save</button></div>
-      <div class="card" style="margin-top:12px"><h3>Your graphics card</h3>
-      ${st.gpu.gpus.length ? st.gpu.gpus.map(g => `<div class="notice ok small" style="margin:0 0 8px">🎮 <b>${esc(g.name)}</b> — ${(g.vram_mb / 1024).toFixed(1)} GB video memory (driver ${esc(g.driver)}). Ollama uses it automatically.</div>`).join('')
+      <div class="card" style="margin-top:12px"><h3>Your Graphics Card</h3>
+      ${st.gpu.gpus.length ? st.gpu.gpus.map(g => `<div class="notice ok small" style="margin:0 0 8px"><b>${esc(g.name)}</b> — ${(g.vram_mb / 1024).toFixed(1)} GB video memory (driver ${esc(g.driver)}). Ollama uses it automatically.</div>`).join('')
         : '<div class="notice warn small" style="margin:0 0 8px">No NVIDIA card detected (or its driver is missing). The AI still works on the processor, just slower. Laptop with a GTX 1650? Install the latest NVIDIA driver from nvidia.com.</div>'}
       <table class="tbl small"><thead><tr><th>Model</th><th>Download</th><th></th></tr></thead><tbody>${st.gpu.suggestions.map(m => `<tr><td class="mono">${esc(m.model)}${m.model === st.gpu.recommended ? ' <span class="badge">best fit</span>' : ''}</td><td>${m.size_gb} GB</td><td>${esc(m.note)}</td></tr>`).join('')}</tbody></table>
       <p class="small muted">Download a model once in Command Prompt: <span class="mono">ollama pull ${esc(st.gpu.recommended)}</span> — then put its name above and save.</p>
       ${st.gpu.loaded && st.gpu.loaded.length ? `<div class="small">In memory now: ${st.gpu.loaded.map(m => `${esc(m.name)} (${m.size_gb} GB, ${m.on_gpu_pct}% on the graphics card)`).join(', ')}</div>` : ''}
-      <button class="btn" id="ai-test" ${st.reachable ? '' : 'disabled'}>⚡ Test speed</button><div id="ai-res" class="small" style="margin-top:8px"></div></div>`;
+      <button class="btn" id="ai-test" ${st.reachable ? '' : 'disabled'}><i class="ico ico-bolt"></i> Test Speed</button><div id="ai-res" class="small" style="margin-top:8px"></div></div>`;
     saveBtn('ai', () => routes.settings('ai'));
     $('#ai-test').onclick = async e => {
       e.target.disabled = true; $('#ai-res').textContent = 'Asking your local AI… (the first time loads the model, 10–40 s)';
       const t = await api('/api/ai/speedtest', { body: {} }); e.target.disabled = false;
-      $('#ai-res').innerHTML = t.ok ? `<div class="notice ${t.on_gpu_pct >= 90 ? 'ok' : 'warn'}" style="margin:0"><b>${t.tokens_per_sec ?? '?'} words-pieces per second</b> · ${t.on_gpu_pct == null ? '' : t.on_gpu_pct >= 90 ? 'running fully on your graphics card 🎮' : t.on_gpu_pct > 0 ? `only ${t.on_gpu_pct}% fits on the graphics card — pick a smaller model for speed` : 'running on the processor (no graphics card used)'}<br><i>“${esc(t.text)}”</i></div>` : `<div class="notice warn" style="margin:0">${esc(t.error)}</div>`;
+      $('#ai-res').innerHTML = t.ok ? `<div class="notice ${t.on_gpu_pct >= 90 ? 'ok' : 'warn'}" style="margin:0"><b>${t.tokens_per_sec ?? '?'} words-pieces per second</b> · ${t.on_gpu_pct == null ? '' : t.on_gpu_pct >= 90 ? 'running fully on your graphics card' : t.on_gpu_pct > 0 ? `only ${t.on_gpu_pct}% fits on the graphics card — pick a smaller model for speed` : 'running on the processor (no graphics card used)'}<br><i>“${esc(t.text)}”</i></div>` : `<div class="notice warn" style="margin:0">${esc(t.error)}</div>`;
     };
   }
   if (tab === 'backup') {
     box.innerHTML = `<div class="card"><h3>Backup</h3><p class="small muted">All your leads, history, templates and settings live in one file on this laptop:<br><span class="mono">${esc(s.db_path)}</span><br>Download a backup regularly (e.g. weekly) and keep it on Google Drive or a pen drive.</p>
-      <a class="btn pri" href="/api/backup">⇩ Download backup</a></div>
+      <a class="btn pri" href="/api/backup"><i class="ico ico-download"></i> Download Backup</a></div>
       <div class="card" style="margin-top:12px"><h3>Restore</h3><p class="small muted">Replaces all current data with a backup file. A safety copy of the current data is kept next to the database.</p>
       <input type="file" id="rs-file" accept=".db"><button class="btn red" id="rs-go">Restore</button></div>
-      <div class="card" style="margin-top:12px"><h3>Rescore</h3><p class="small muted">Recalculate every lead's score (runs automatically when you change scoring settings).</p><button class="btn" id="rsc">Rescore all leads</button></div>`;
+      <div class="card" style="margin-top:12px"><h3>Rescore</h3><p class="small muted">Recalculate every lead's score (runs automatically when you change scoring settings).</p><button class="btn" id="rsc">Rescore All Leads</button></div>`;
     $('#rs-go').onclick = async () => { const f = $('#rs-file').files[0]; if (!f) return; if (!(await confirmBox('Replace ALL current data with this backup?', 'Restore', 'red'))) return; const fd = new FormData(); fd.append('file', f); await api('/api/restore', { body: fd }); toast('Restored'); location.hash = '#/dashboard'; };
     $('#rsc').onclick = async () => { await api('/api/rescore', { body: {} }); toast('Rescoring in the background'); };
   }

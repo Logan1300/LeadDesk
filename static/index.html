@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LeadDesk</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%23c2410c'/><text x='16' y='22' font-size='17' text-anchor='middle' fill='white' font-family='Arial' font-weight='bold'>L</text></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23c2410c'/><text x='16' y='22' font-size='17' text-anchor='middle' fill='white' font-family='Arial' font-weight='bold'>L</text></svg>">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -12,18 +12,18 @@
   <aside id="side">
     <div class="brand"><div class="logo">L</div><div><b>LeadDesk</b><small id="brand-co">Lead engine</small></div></div>
     <nav id="nav">
-      <a href="#/dashboard" data-r="dashboard"><span class="ic">◧</span>Dashboard</a>
-      <a href="#/find" data-r="find"><span class="ic">⌕</span>Find leads <span class="cnt" id="nav-jobs" hidden></span></a>
-      <a href="#/leads" data-r="leads"><span class="ic">☰</span>Leads</a>
-      <a href="#/pipeline" data-r="pipeline"><span class="ic">▥</span>Pipeline</a>
-      <a href="#/call" data-r="call"><span class="ic">☏</span>Call mode</a>
-      <a href="#/sheets" data-r="sheets"><span class="ic">▤</span>Call sheets</a>
-      <a href="#/tasks" data-r="tasks"><span class="ic">◷</span>Follow-ups <span class="cnt" id="nav-tasks" hidden></span></a>
-      <a href="#/email" data-r="email"><span class="ic">✉</span>Email campaigns</a>
+      <a href="#/dashboard" data-r="dashboard" title="Dashboard"><span class="ic"><svg class="si" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z"/></svg></span>Dashboard</a>
+      <a href="#/find" data-r="find" title="Find Leads"><span class="ic"><svg class="si" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14zM20 20l-4-4"/></svg></span>Find Leads <span class="cnt" id="nav-jobs" hidden></span></a>
+      <a href="#/leads" data-r="leads" title="Leads"><span class="ic"><svg class="si" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg></span>Leads</a>
+      <a href="#/pipeline" data-r="pipeline" title="Pipeline"><span class="ic"><svg class="si" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h4v14H4zM10 5h4v9h-4zM16 5h4v6h-4z"/></svg></span>Pipeline</a>
+      <a href="#/call" data-r="call" title="Call Mode"><span class="ic"><svg class="si" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg></span>Call Mode</a>
+      <a href="#/sheets" data-r="sheets" title="Call Sheets"><span class="ic"><svg class="si" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM15 3v4h4M9 12h7M9 16h7"/></svg></span>Call Sheets</a>
+      <a href="#/tasks" data-r="tasks" title="Follow-Ups"><span class="ic"><svg class="si" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v5l3 2M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18"/></svg></span>Follow-Ups <span class="cnt" id="nav-tasks" hidden></span></a>
+      <a href="#/email" data-r="email" title="Email Campaigns"><span class="ic"><svg class="si" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v12H3zM3 7l9 6 9-6"/></svg></span>Email Campaigns</a>
       <div class="sep"></div>
-      <a href="#/keywords" data-r="keywords"><span class="ic">#</span>Keywords &amp; cities</a>
-      <a href="#/import" data-r="import"><span class="ic">⇪</span>Import &amp; capture</a>
-      <a href="#/settings" data-r="settings"><span class="ic">⚙</span>Settings</a>
+      <a href="#/keywords" data-r="keywords" title="Keywords &amp; Cities"><span class="ic"><svg class="si" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4L7 20M17 4l-2 16M4 9h16M3 15h16"/></svg></span>Keywords &amp; Cities</a>
+      <a href="#/import" data-r="import" title="Import &amp; Capture"><span class="ic"><svg class="si" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M7 9l5-5 5 5M5 14v6h14v-6"/></svg></span>Import &amp; Capture</a>
+      <a href="#/settings" data-r="settings" title="Settings"><span class="ic"><svg class="si" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6zM12 2.5v3M12 18.5v3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M2.5 12h3M18.5 12h3M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1"/></svg></span>Settings</a>
     </nav>
     <div class="side-foot"><span class="dot"></span>Running on this computer<br><span id="side-email"></span></div>
   </aside>
