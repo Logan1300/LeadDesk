@@ -136,7 +136,21 @@ gate for remote use, and protection of the laptop app against requests from othe
 **4.1:** phone access without a domain (free workers.dev address, set up in one go), and the local AI now detects your
 graphics card (e.g. GTX 1650), recommends a model that fits it and has a speed test.
 **4.2:** phone access with **no card** (no Zero Trust needed), and step-by-step Ollama setup below.
-**4.2.7: effort by grade (research playbook).** A leads (65+): 6 tries — Day 1 morning, Day 1 afternoon, Day 3,
+**4.2.8: only hing buyers get good grades; faster searches; search sessions.**
+- **Is it a hing buyer?** Every lead is first judged from its own Google category, name and description — never from the
+  keyword searched (Google pads results with nearby businesses of other trades). Another trade (cement, ready-mix
+  concrete, furniture, pharmacy, clinic, salon, steel…) → grade D with the reason shown. Unclear (“Pharmaceutical
+  company”, no type listed) → at most C. A general “Manufacturer / Wholesaler” found by a food search → at most B until a
+  call confirms. Override on any lead: **Hing buyer? Yes / No**. Filter: Leads → More filters → “Unclear — check”.
+- Reviews and stars now count for at most 11 points (was 20): research shows they are a weak signal for B2B buyers.
+  Grade cut-offs scaled to match: A 58+, B 40+, C 25+. Every lead is re-graded once after the update.
+- **Faster Google Maps searches:** places already in your list are not opened again (they are counted as “found
+  again”); places whose result card shows another trade are skipped; no more waiting ~6 s for each Maps page to go quiet.
+- **Search sessions:** each search remembers the leads it found. Leads page (laptop) → “All leads till date” / a search;
+  phone Leads → first chip. Duplicates across searches are merged into one lead and listed as “found again”.
+- **Phone:** the running search shows on Home and at the top of Find with progress, “See its leads” and **Stop**.
+
+**4.2.7: effort by grade (research playbook).** A leads: 6 tries — Day 1 morning, Day 1 afternoon, Day 3,
 Day 5 morning, Day 7, Day 9 — then 60 days' rest (or until 1 September), then 2 more tries, then stop. B leads: 4 tries
 (Day 1, 2 morning, 4, 6). C leads: 2 tries (Day 1, Day 3 morning). D leads: never called, printed or messaged.
 Main calling time 3–5:30 pm, backup 10–11 am (Indian pickup is lowest 11 am–3 pm); Saturdays mornings only; no Sundays

@@ -131,6 +131,17 @@ def lead_filter(args):
         vals.append(datetime.now().strftime("%Y-%m-%d 23:59:59"))
     if args.get("never_contacted") == "1":
         where.append("last_contacted_at IS NULL")
+    if args.get("relevance"):                              # buyer | likely | check | not
+        rv = [x for x in str(args["relevance"]).split(",") if x in ("buyer", "likely", "check", "not")]
+        if rv:
+            where.append(f"relevance IN ({','.join('?' * len(rv))})")
+            vals.extend(rv)
+    if str(args.get("session") or "").isdigit():          # leads first found in this search session
+        where.append("first_job_id=?")
+        vals.append(int(args["session"]))
+    if str(args.get("again") or "").isdigit():            # leads this session found again (already in the list)
+        where.append("id IN (SELECT lead_id FROM lead_jobs WHERE job_id=? AND how='again')")
+        vals.append(int(args["again"]))
     if args.get("ids"):
         ids = [int(i) for i in str(args["ids"]).split(",") if i.strip().isdigit()]
         where.append(f"id IN ({','.join(str(i) for i in ids) or '0'})")
@@ -314,7 +325,8 @@ def get_lead(lid):
 EDITABLE = {"name", "contact_person", "designation", "phone", "phone2", "email", "email2", "website", "whatsapp",
             "address", "city", "state", "pincode", "gstin", "category", "segment", "tags", "deal_value",
             "monthly_volume_kg", "product_interest", "price_quoted", "lost_reason", "notes", "do_not_contact",
-            "starred", "next_followup_at", "email_status", "description", "country", "rating", "reviews", "weekly_off"}
+            "starred", "next_followup_at", "email_status", "description", "country", "rating", "reviews", "weekly_off",
+            "relevant"}
 
 
 @app.patch("/api/leads/<int:lid>")
@@ -955,6 +967,28 @@ def capture():
         added += how == "added"
         merged += how == "merged"
     return ok(added=added, merged=merged, found=len(recs), source=src, ids=ids)
+
+
+@app.get("/api/sessions")
+def sessions():
+    """Search sessions (one per lead search), newest first, with how many new leads each found and their grades."""
+    rows = db.q("""SELECT id, status, params, progress, total, added, merged, created_at, started_at, finished_at, message
+                   FROM jobs WHERE type='scrape' ORDER BY id DESC LIMIT 100""")
+    grades = {}
+    for r in db.q("SELECT first_job_id j, grade g, count(*) n FROM leads WHERE first_job_id IS NOT NULL GROUP BY 1, 2"):
+        grades.setdefault(r["j"], {})[r["g"] or "D"] = r["n"]
+    again = {r["j"]: r["n"] for r in db.q("SELECT job_id j, count(*) n FROM lead_jobs WHERE how='again' GROUP BY 1")}
+    out = []
+    for r in rows:
+        p = json.loads(r.pop("params") or "{}")
+        kws, pls = p.get("keywords") or [], p.get("places") or p.get("cities") or []
+        g = grades.get(r["id"], {})
+        r.update(keywords=len(kws), places=len(pls), kw_sample=kws[:3],
+                 place_sample=[(x.get("label") if isinstance(x, dict) else x) for x in pls[:3]],
+                 new=sum(g.values()), grades=g, again=again.get(r["id"], 0), until_dry=bool(p.get("until_dry")))
+        out.append(r)
+    older = db.q("SELECT count(*) n FROM leads WHERE first_job_id IS NULL", one=True)["n"]
+    return ok(rows=out, other=older, total=db.q("SELECT count(*) n FROM leads", one=True)["n"])
 
 
 @app.get("/api/duplicates")

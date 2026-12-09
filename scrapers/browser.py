@@ -92,16 +92,18 @@ class Browser:
                 return
             time.sleep(0.25)
 
-    def goto(self, url, wait="domcontentloaded"):
+    def goto(self, url, wait="domcontentloaded", idle=True):
+        """idle=False: don't wait for the page to go quiet (Google Maps never does — that wait cost ~6 s a place)."""
         try:
             self.page.goto(url, wait_until=wait, timeout=45000)
         except Exception as e:
             self.log(f"  ! could not open {url[:90]}: {str(e).splitlines()[0][:120]}")
             return False
-        try:
-            self.page.wait_for_load_state("networkidle", timeout=6000)
-        except Exception:
-            pass
+        if idle:
+            try:
+                self.page.wait_for_load_state("networkidle", timeout=6000)
+            except Exception:
+                pass
         return self.check_blocked()
 
     def is_blocked(self):

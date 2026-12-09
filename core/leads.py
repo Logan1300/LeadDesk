@@ -3,7 +3,7 @@ import difflib
 import json
 import re
 
-from . import db, scoring
+from . import db, relevance, scoring
 from .library import SEGMENT_RULES
 from .utils import (FREE_MAIL, canonical_country, city_country, clean, find_country, company_website, domain_of, extract_emails, find_city, find_gstin,
                     find_pincode, find_state, name_key, normalize_phone, phone_key, rank_emails, valid_email)
@@ -30,6 +30,11 @@ def classify(name="", category="", description="", keyword="", keyword_segment=N
     unless the name says something more specific ("... Foodstuff Trading", "... Namkeen"); then the search
     keyword's segment; then the description."""
     by_cat, by_name = _first(category), _first(name)
+    if by_cat == "spice_wholesaler" and not re.search(r"grocer|kirana|fmcg|dry ?fruit|spice|masala|food|provision",
+                                                      category or "", re.I):
+        by_cat = None      # "Cement Supplier", "Tent House Supplier": the word supplier says nothing about food
+    if category and relevance.judge(name, category)[0] == "not":
+        return by_name if by_name in _SPECIFIC else "other"
     if by_name in _SPECIFIC and by_name != by_cat:
         return by_name
     if by_cat:

@@ -5,7 +5,7 @@ from . import db
 from .library import CALL_SCRIPTS, CITIES, DEFAULT_TEMPLATES, KEYWORDS, MARKET_OF_INDIA_TEMPLATES
 from .world import GLOBAL_CITIES, GLOBAL_KEYWORDS, GLOBAL_TEMPLATES, INDIA_EXTRA_KEYWORDS, INDIA_TRADE_AREAS
 
-SEED_VERSION = 3
+SEED_VERSION = 4
 
 DEFAULT_PROFILE = {
     "company": "Shri Ishan Industries", "sender_name": "Manuraj Verma", "phone": "", "email": "", "website": "",
@@ -47,6 +47,8 @@ def seed():
         seed_v2()
     if (db.get_setting("seed_version", 1) or 1) < 3:
         seed_v3()
+    if (db.get_setting("seed_version") or 0) < 4:
+        seed_v4()
     # settings added in later versions
     sc = db.get_setting("scraper", {}) or {}
     for k, v in DEFAULT_SCRAPER.items():
@@ -96,3 +98,30 @@ def seed_v3():
             db.x("UPDATE cities SET region=? WHERE name=? AND country='India' AND (region IS NULL OR region='')",
                  (state, label))
     db.set_setting("seed_version", 3)
+
+
+def seed_v4():
+    """Search sessions: give leads found before 4.2.8 the session (job) that was running when they were added."""
+    for j in db.q("SELECT id, started_at, finished_at FROM jobs WHERE type='scrape' AND started_at IS NOT NULL ORDER BY id"):
+        end = j["finished_at"] or "9999-12-31"
+        db.x("UPDATE leads SET first_job_id=? WHERE first_job_id IS NULL AND created_at>=? AND created_at<=?",
+             (j["id"], j["started_at"], end))
+        db.x("""INSERT OR IGNORE INTO lead_jobs(lead_id, job_id, how, at)
+                SELECT id, ?, 'new', created_at FROM leads WHERE first_job_id=?""", (j["id"], j["id"]))
+    # Google Maps places already in the list, so new searches skip opening them
+    from .jobs import place_key
+    for r in db.q("SELECT id, source_url FROM leads WHERE source_url LIKE '%/maps/place/%'"):
+        k = place_key(r["source_url"])
+        if k:
+            db.x("INSERT OR IGNORE INTO seen_places(place, lead_id, at) VALUES(?,?,?)", (k, r["id"], db.now()))
+    sc = db.get_setting("scoring", {}) or {}
+    if sc.get("thresholds") == {"A": 65, "B": 45, "C": 28}:
+        sc.pop("thresholds")             # still the old defaults: take the new ones
+    rp = sc.get("reputation") or {}
+    for k, old in (("volume_max", 12), ("stars_max", 8)):
+        if rp.get(k) == old:
+            rp.pop(k)
+    db.set_setting("scoring", sc)
+    # 4.2.8 grading: "is it a hing buyer?" gate + smaller review weight -> re-grade every lead once
+    db.insert("jobs", {"type": "rescore", "params": "{}", "status": "queued", "created_at": db.now(), "log": ""})
+    db.set_setting("seed_version", 4)

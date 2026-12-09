@@ -447,6 +447,7 @@ routes.leads = async (preset) => {
     <select id="q-stage"><option value="">All stages</option>${stageOptions(S.lq.stage)}</select>
     <select id="q-grade"><option value="">All grades</option>${['A', 'B', 'C', 'D', 'A,B'].map(g => opt(g, g === 'A,B' ? 'A + B' : 'Grade ' + g, S.lq.grade)).join('')}</select>
     <select id="q-segment">${segOptions(S.lq.segment, 'All segments')}</select>
+    <select id="q-session" title="Which lead search found them">${opt('', 'All leads till date', '')}</select>
     <button class="btn ghost sm" id="q-toggle"></button>
     <span class="more"><select id="q-city"><option value="">All cities</option>${cityOpts(S.lq.city)}</select>
     <select id="q-state">${opt('', 'All states', S.lq.state)}${(S.meta.lead_states || []).map(x => opt(x, x, S.lq.state)).join('')}</select>
@@ -454,7 +455,7 @@ routes.leads = async (preset) => {
     <select id="q-minr">${[['', 'Any rating'], ['3.5', '★ 3.5+'], ['4', '★ 4.0+'], ['4.3', '★ 4.3+'], ['4.5', '★ 4.5+']].map(([v, l]) => opt(v, l, S.lq.min_rating)).join('')}</select>
     <select id="q-minv">${[['', 'Any reviews'], ['10', '10+ reviews'], ['50', '50+ reviews'], ['200', '200+ reviews'], ['1000', '1,000+ reviews']].map(([v, l]) => opt(v, l, S.lq.min_reviews)).join('')}</select>
     <select id="q-source"><option value="">All sources</option>${Object.entries(S.meta.source_labels).map(([k, v]) => opt(k, v, S.lq.source)).join('')}</select>
-    <select id="q-more"><option value="">More filters…</option>${[['has_email=1', 'Has email'], ['has_email=0', 'No email'], ['mobile=1', 'Has mobile (WhatsApp)'], ['has_website=0', 'No website'], ['not_enriched=1', 'Not enriched yet'], ['never_contacted=1', 'Never contacted'], ['followup=due', 'Follow-up due'], ['starred=1', 'Starred'], ['dnc=1', 'Do-not-contact list']].map(([v, l]) => opt(v, l, S.lq._more)).join('')}</select>
+    <select id="q-more"><option value="">More filters…</option>${[['relevance=check,likely', 'Unclear — check if hing buyer'], ['relevance=not', 'Not hing buyers'], ['has_email=1', 'Has email'], ['has_email=0', 'No email'], ['mobile=1', 'Has mobile (WhatsApp)'], ['has_website=0', 'No website'], ['not_enriched=1', 'Not enriched yet'], ['never_contacted=1', 'Never contacted'], ['followup=due', 'Follow-up due'], ['starred=1', 'Starred'], ['dnc=1', 'Do-not-contact list']].map(([v, l]) => opt(v, l, S.lq._more)).join('')}</select>
     </span><button class="btn ghost sm" id="q-reset">Reset</button>
   </div>
   <div id="bulk"></div>
@@ -463,9 +464,10 @@ routes.leads = async (preset) => {
   const set = (k, v) => { S.lq[k] = v; S.lq.page = 1; loadLeads(); };
   let t; $('#q-search').oninput = e => { clearTimeout(t); t = setTimeout(() => set('search', e.target.value), 300); };
   ['stage', 'grade', 'segment', 'city', 'source', 'country', 'state'].forEach(k => $('#q-' + k).onchange = e => set(k, e.target.value));
+  sessionPicker($('#q-session'), S.lq, () => { S.lq.page = 1; loadLeads(); });
   $('#q-minr').onchange = e => set('min_rating', e.target.value); $('#q-minv').onchange = e => set('min_reviews', e.target.value);
   $('#q-more').onchange = e => {
-    ['has_email', 'mobile', 'has_website', 'not_enriched', 'never_contacted', 'followup', 'starred'].forEach(k => delete S.lq[k]); S.lq.dnc = '0';
+    ['has_email', 'mobile', 'has_website', 'not_enriched', 'never_contacted', 'followup', 'starred', 'relevance'].forEach(k => delete S.lq[k]); S.lq.dnc = '0';
     S.lq._more = e.target.value; if (e.target.value) { const [k, v] = e.target.value.split('='); S.lq[k] = v; } S.lq.page = 1; loadLeads();
   };
   const tg = () => { const c = $('#l-filters').classList.contains('collapsed'); const n = hiddenFilterCount(); $('#q-toggle').textContent = c ? `More filters${n ? ` (${n})` : ''} ▾` : 'Fewer filters ▴'; };
@@ -477,6 +479,20 @@ routes.leads = async (preset) => {
   $('#l-dup').onclick = () => duplicates();
   loadLeads();
 };
+// Search sessions: each lead search is one session. "New" = first found by it; "again" = already in the list.
+async function sessionPicker(sel, q, changed) {
+  let r; try { r = await api('/api/sessions'); } catch (e) { return; }
+  const d = x => x ? new Date(x.replace(' ', 'T')).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '';
+  const cur = q.session ? 's' + q.session : q.again ? 'a' + q.again : '';
+  sel.innerHTML = opt('', `All leads till date (${fmtN(r.total)})`, cur) + r.rows.filter(j => j.new || j.again).map(j => {
+    const what = `${j.keywords === 1 ? j.kw_sample[0] : j.keywords + ' keywords'}, ${j.places === 1 ? j.place_sample[0] : j.places + ' places'}`;
+    const g = ['A', 'B', 'C'].map(x => j.grades[x] ? `${x}${j.grades[x]}` : '').filter(Boolean).join(' ');
+    return opt('s' + j.id, `#${j.id} · ${d(j.started_at || j.created_at)} · ${fmtN(j.new)} new${g ? ' (' + g + ')' : ''} · ${what}`, cur)
+      + (j.again ? opt('a' + j.id, `#${j.id} · ${d(j.started_at || j.created_at)} · ${fmtN(j.again)} found again (already in list)`, cur) : '');
+  }).join('') + (r.other ? `<option disabled>${fmtN(r.other)} more were added by hand or imported</option>` : '');
+  sel.onchange = e => { const v = e.target.value; delete q.session; delete q.again;
+    if (v[0] === 's') q.session = v.slice(1); else if (v[0] === 'a') q.again = v.slice(1); changed(); };
+}
 function hiddenFilterCount() { return ['city', 'state', 'country', 'min_rating', 'min_reviews', 'source', '_more'].filter(k => S.lq[k]).length; }
 function lqString(extra = {}) {
   const p = new URLSearchParams(); Object.entries({ ...S.lq, ...extra }).forEach(([k, v]) => { if (v !== '' && v != null && !k.startsWith('_')) p.set(k, v); }); return p.toString();
@@ -767,6 +783,8 @@ function renderLead(l) {
     <div class="grid g2">
       <div class="card"><h3>Contact</h3>
         <div class="contact-line"><span class="k">Person</span>${esc(l.contact_person || '—')}${l.designation ? ` <span class="muted small">(${esc(l.designation)})</span>` : ''}</div>
+        <div class="contact-line"><span class="k">Hing buyer?</span><select id="d-rel" style="padding:2px 6px">${opt('', 'Decide automatically', l.relevant ?? '')}${opt(1, 'Yes — a buyer', l.relevant ?? '')}${opt(0, 'No — not a buyer (grade D)', l.relevant ?? '')}</select>
+          <div class="muted small" style="margin-top:2px">${esc(((bd.find(x => x[2] === 'flag' && /hing buyer|Unclear|Probably/i.test(x[0])) || [''])[0]))}</div></div>
         <div class="contact-line"><span class="k">Closed on</span><select id="d-off" style="padding:2px 6px">${opt('', 'Open every day (Sunday off)', l.weekly_off ?? '')}${['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((d, i) => opt(i, d, l.weekly_off ?? '')).join('')}</select> <span class="muted small">no calls planned that day</span></div>
         <div class="contact-line"><span class="k">Phone</span>${l.phone ? `<a href="tel:${esc(l.phone)}">${esc(l.phone_display)}</a> <span class="muted small">${esc(l.phone_type || '')}</span>` : '—'}</div>
         ${l.phone2 ? `<div class="contact-line"><span class="k">Phone 2</span><a href="tel:${esc(l.phone2)}">${esc(l.phone2_display)}</a></div>` : ''}
@@ -782,7 +800,7 @@ function renderLead(l) {
       </div>
       <div class="card why"><h3>Why this score <small>${l.score}/100 · grade ${l.grade}</small></h3>
         <div class="small muted">Fit ${l.fit_score}/40</div><ul>${grp('fit')}</ul>
-        <div class="small muted" style="margin-top:6px">Reputation ${l.rep_score ?? 0}/20 <span title="Review count shows how busy/big they are; stars are smoothed so a 5★ from 3 reviews doesn't beat 4.5★ from 900">ⓘ</span></div><ul>${grp('reputation')}</ul>
+        <div class="small muted" style="margin-top:6px">Reputation ${l.rep_score ?? 0}/11 <span title="Review count shows how busy/big they are; stars are smoothed so a 5★ from 3 reviews doesn't beat 4.5★ from 900">ⓘ</span></div><ul>${grp('reputation')}</ul>
         <div class="small muted" style="margin-top:6px">Reachability ${l.reach_score}/15</div><ul>${grp('reach')}</ul>
         <div class="small muted" style="margin-top:6px">Engagement ${l.engagement_score}</div><ul>${grp('engagement') || '<li class="muted">No responses logged yet</li>'}</ul>
       </div>
@@ -814,6 +832,7 @@ function renderLead(l) {
   const reload = async () => renderLead((await api(`/api/leads/${l.id}`)).lead);
   $('#d-close').onclick = closeLead;
   $('#d-star').onclick = async () => { await api(`/api/leads/${l.id}`, { method: 'PATCH', body: { starred: l.starred ? 0 : 1 } }); reload(); };
+  $('#d-rel').onchange = async e => { renderLead((await api(`/api/leads/${l.id}`, { method: 'PATCH', body: { relevant: e.target.value === '' ? null : +e.target.value } })).lead); toast('Saved — grade updated'); };
   $('#d-off').onchange = async e => { renderLead((await api(`/api/leads/${l.id}`, { method: 'PATCH', body: { weekly_off: e.target.value === '' ? null : +e.target.value } })).lead); toast('Saved — no calls will be planned on that day'); };
   $('#d-stage').onchange = async e => { renderLead((await api(`/api/leads/${l.id}`, { method: 'PATCH', body: { stage: e.target.value } })).lead); toast('Stage updated'); };
   $('#d-edit').onclick = () => editLead(l);
@@ -1323,10 +1342,11 @@ routes.settings = async (tab = 'profile') => {
     const sc = s.scoring, rc = sc.reputation;
     box.innerHTML = `<div class="card"><h3>How leads are scored (0–100)</h3><p class="small">
       <b>Fit (up to 40)</b> — segment weight below + size signals (Pvt Ltd, factory, chains, TrustSEAL, ISO/FSSAI) + hing-relevant words on their website/listing + priority city + GST + found on several directories. <i>Google-Maps-only leads aren't marked down for the GST / directory points that were never checked: their Fit is judged out of what Maps can show.</i><br>
-      <b>Reputation (up to 20)</b> — star rating <i>and</i> number of reviews, from Google Maps first (else JustDial / IndiaMART).<br>
+      <b>Reputation (up to 11)</b> — a small part, by research: star rating <i>and</i> number of reviews, from Google Maps first (else JustDial / IndiaMART).<br>
       <b>Reachability (up to 15)</b> — mobile/WhatsApp, company email, website, named contact person.<br>
       <b>Engagement (−30 to +30)</b> — stage reached and responses: interested, sample requested, replies; minus for not interested, wrong number, repeated no-answers.<br>
-      Grades: <b>A</b> ≥ ${sc.thresholds.A}, <b>B</b> ≥ ${sc.thresholds.B}, <b>C</b> ≥ ${sc.thresholds.C}, else D.</p></div>
+      Grades: <b>A</b> ≥ ${sc.thresholds.A}, <b>B</b> ≥ ${sc.thresholds.B}, <b>C</b> ≥ ${sc.thresholds.C}, else D.<br>
+      <b>First, a gate: is it a hing buyer?</b> Judged from the business’s own Google category, name and description — never from the keyword searched. Another trade (cement, furniture, pharmacy, clinic, salon…) → grade D. Unclear (“Pharmaceutical company”, no type listed) → at most C. A general “Manufacturer / Wholesaler” found by a food search → at most B until a call confirms. Change any lead with “Hing buyer? Yes / No” on the lead.</p></div>
       <div class="card" style="margin-top:12px"><h3>Reputation: stars + reviews</h3>
       <p class="small muted">Review count shows how busy (and how big a hing buyer) a business is, so it earns points on a rising curve: 10 → 100 → 1,000 reviews each add a similar step. Factories, wholesalers and importers get few Google reviews even when large, so they reach full points much sooner than shops and restaurants. Stars are <b>smoothed</b>: every business starts with a few imaginary average reviews, so 5.0★ from 3 reviews can't beat 4.5★ from 900.</p>
       <div class="form-grid">

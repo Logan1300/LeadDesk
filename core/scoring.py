@@ -1,7 +1,7 @@
 """Explainable lead scoring (0-100):
 
     Fit (max 40)         who they are — segment, size, hing-relevant words, priority city, GST, listed on several sites
-  + Reputation (max 20)  star rating AND number of reviews (Google Maps first, then JustDial / IndiaMART)
+  + Reputation (max 11)  star rating AND number of reviews (Google Maps first, then JustDial / IndiaMART)
   + Reach (max 15)       can we contact them — mobile/WhatsApp, company email, website, named person
   + Engagement (-30..30) how they responded to calls, emails and samples
 
@@ -16,7 +16,7 @@ import math
 import re
 from datetime import datetime, timedelta
 
-from . import db
+from . import db, relevance
 from .library import RELEVANCE_TERMS, SEGMENTS, SIZE_TERMS
 from .utils import FREE_MAIL
 
@@ -27,12 +27,12 @@ DEFAULT_CONFIG = {
     "segment_weights": {k: v["weight"] for k, v in SEGMENTS.items()},
     "priority_cities": ["Delhi", "Ghaziabad", "Noida", "Gurugram", "Faridabad", "Hathras", "Agra", "Jaipur",
                         "Mumbai", "Ahmedabad", "Indore", "Rajkot", "Bikaner", "Surat"],
-    "thresholds": {"A": 65, "B": 45, "C": 28},
+    "thresholds": {"A": 58, "B": 40, "C": 25},   # 4.2.8: scaled with the smaller review weight
     "reputation": {
-        "volume_max": 12,          # points for review count
+        "volume_max": 8,           # points for review count (research: reviews are a weak size signal — keep small)
         "volume_full_at": 1000,    # shops, hotels, restaurants: this many reviews (or more) earns all volume points
         "volume_full_at_b2b": 150,  # factories, wholesalers, importers rarely get Google reviews: full points much sooner
-        "stars_max": 8,            # points for star rating
+        "stars_max": 3,            # points for star rating (weakest signal: ratings are easy to fake)
         "stars_floor": 3.5,        # smoothed rating at or below this earns 0 star points
         "stars_top": 4.7,          # smoothed rating at or above this earns all star points
         "prior_reviews": 10,       # imaginary reviews added before smoothing
@@ -283,8 +283,37 @@ def compute(lead, activities=None, cfg=None):
 
     total = max(0, min(100, fit + rep + reach + eng))
     th = cfg["thresholds"]
+
+    # ---------------- IS IT A HING BUYER AT ALL? (a gate, not points) ----------------
+    # Decided from the business's own category / name / description, never from the keyword we searched.
+    verdict, why = relevance.judge(lead.get("name"), lead.get("category"),
+                                   " ".join(str(lead.get(k) or "") for k in ("description", "site_text"))[:1500],
+                                   lead.get("search_keyword"), lead.get("relevant"))
+    talked = best_pos > 0 or (lead.get("stage") in ("Interested", "Sample Sent", "Negotiation", "Won"))
+    cap = None
+    if verdict == "not" and not talked:
+        cap, label = min(total, th["C"] - 1, 20), f"Not a hing buyer: {why}"
+    elif verdict == "check" and not talked:
+        cap, label = min(total, th["B"] - 1), f"Unclear if they use hing — at most grade C. {why}"
+    elif verdict == "likely" and not talked:
+        cap, label = min(total, th["A"] - 1), f"Probably a buyer — at most grade B until a call confirms. {why}"
+    else:
+        label = f"Hing buyer: {why}"
+    parts.insert(0, [label, 0, "flag"])
+    if cap is not None and cap < total:
+        parts.insert(1, [f"Score capped at {cap}", cap - total, "flag"])
+        total = cap
+    if re.search(r"\b(hing|heeng|asafoet\w*)\b", lead.get("name") or "", re.I) and verdict != "not":
+        parts.append(["Name says hing — may be a hing maker (a competitor) or a trader: ask whether they buy", 0, "flag"])
+
     grade = "A" if total >= th["A"] else "B" if total >= th["B"] else "C" if total >= th["C"] else "D"
     return total, grade, fit, rep, reach, eng, parts
+
+
+def verdict_of(lead):
+    return relevance.judge(lead.get("name"), lead.get("category"),
+                           " ".join(str(lead.get(k) or "") for k in ("description", "site_text"))[:1500],
+                           lead.get("search_keyword"), lead.get("relevant"))
 
 
 def rescore(lead_id, cfg=None):
@@ -293,8 +322,12 @@ def rescore(lead_id, cfg=None):
         return None
     acts = db.q("SELECT outcome, created_at FROM activities WHERE lead_id=? AND outcome IS NOT NULL", (lead_id,))
     total, grade, fit, rep, reach, eng, parts = compute(lead, acts, cfg)
-    db.update("leads", lead_id, {"score": total, "grade": grade, "fit_score": fit, "rep_score": rep,
-                                 "reach_score": reach, "engagement_score": eng, "score_breakdown": json.dumps(parts)})
+    v = verdict_of(lead)[0]
+    upd = {"score": total, "grade": grade, "fit_score": fit, "rep_score": rep, "relevance": v,
+           "reach_score": reach, "engagement_score": eng, "score_breakdown": json.dumps(parts)}
+    if v == "not" and lead.get("segment") not in (None, "", "other") and not lead.get("relevant") == 0:
+        upd["segment"] = "other"   # a cement supplier is not a "spice wholesaler" just because we searched for one
+    db.update("leads", lead_id, upd)
     return total
 
 

@@ -238,7 +238,7 @@ def revoke_all():
 # ------------------------------------------------------------------ what the phone may use
 _ID = r"\d+"
 ALLOW = [
-    ("GET", r"/api/(meta|dashboard|leads|tasks|jobs|keywords|cities|templates|call_queue|pipeline|export|sequences|email/replies)"),
+    ("GET", r"/api/(meta|dashboard|leads|tasks|jobs|keywords|cities|templates|call_queue|pipeline|export|sequences|email/replies|sessions)"),
     ("GET", rf"/api/leads/{_ID}(/render)?"),
     ("GET", rf"/api/(jobs|call_script)/{_ID}"),
     ("POST", r"/api/(leads|tasks|jobs|keywords|cities|import/paste|leads/bulk)"),

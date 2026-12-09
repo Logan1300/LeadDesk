@@ -1,6 +1,7 @@
 """Background workers: one thread runs scraping/enrichment jobs one at a time,
 another ticks the email sequencer and inbox checker."""
 import json
+import re
 import threading
 import time
 import traceback
@@ -38,6 +39,26 @@ class JobCtx:
             return
         db.update("jobs", self.id, d)
 
+    def known_place(self, url, max_age_days=120):
+        """Lead id if this Google Maps place is already in the list (seen in the last max_age_days), else None."""
+        key = place_key(url)
+        if not key:
+            return None
+        r = db.q("SELECT lead_id, at FROM seen_places WHERE place=?", (key,), one=True)
+        if not r or not db.q("SELECT 1 FROM leads WHERE id=?", (r["lead_id"],), one=True):
+            return None
+        if r["at"] and r["at"] < (datetime.now() - timedelta(days=max_age_days)).strftime("%Y-%m-%d %H:%M:%S"):
+            return None        # old: open it again to refresh phone / rating
+        return r["lead_id"]
+
+    def found_again(self, lead_id):
+        """A place we skipped because it is already in the list: count it and tie it to this search session."""
+        self.counts["found"] += 1
+        self.counts["merged"] += 1
+        db.x("INSERT OR IGNORE INTO lead_jobs(lead_id, job_id, how, at) VALUES(?,?,?,?)",
+             (lead_id, self.id, "again", db.now()))
+        db.update("jobs", self.id, dict(self.counts))
+
     def cancelled(self):
         j = db.q("SELECT status FROM jobs WHERE id=?", (self.id,), one=True)
         return not j or j["status"] == "cancelled"
@@ -54,6 +75,14 @@ class JobCtx:
         src = raw.pop("_source", None) or "scrape"
         self.counts["found"] += 1
         lid, how = leads.upsert(raw, src)
+        key = place_key(raw.get("source_url")) if src == "google_maps" else None
+        if lid and key:
+            db.x("INSERT OR REPLACE INTO seen_places(place, lead_id, at) VALUES(?,?,?)", (key, lid, db.now()))
+        if lid and how in ("added", "merged"):
+            if how == "added":
+                db.x("UPDATE leads SET first_job_id=? WHERE id=? AND first_job_id IS NULL", (self.id, lid))
+            db.x("INSERT OR IGNORE INTO lead_jobs(lead_id, job_id, how, at) VALUES(?,?,?,?)",
+                 (lid, self.id, "new" if how == "added" else "again", db.now()))
         if how == "added":
             self.counts["added"] += 1
             self.added_ids.append(lid)
@@ -63,6 +92,17 @@ class JobCtx:
             if lid not in self.added_ids:
                 self.added_ids.append(lid)
         db.update("jobs", self.id, dict(self.counts))
+
+
+def place_key(url):
+    """Google's own id for a Maps place (…!1s0x390d…:0x8f2…), or the place path as a fallback."""
+    if not url or "/maps/place/" not in url:
+        return None
+    m = re.search(r"!1s(0x[0-9a-f]+:0x[0-9a-f]+)", url)
+    if m:
+        return m.group(1)
+    m = re.search(r"/maps/place/([^/?]+)", url)
+    return ("p:" + m.group(1).lower()) if m else None
 
 
 def create_job(type_, params):

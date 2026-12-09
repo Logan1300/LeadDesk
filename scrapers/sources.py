@@ -8,6 +8,7 @@ Each source has
 import re
 import time
 from urllib.parse import parse_qs, quote, quote_plus, unquote, urljoin, urlparse
+from core import relevance
 
 from core.utils import (clean, extract_emails, extract_phones, find_city, find_country, find_gstin, find_phone_strings,
                         is_directory_url)
@@ -199,18 +200,27 @@ class GoogleMaps:
             b.page.wait_for_selector('div[role="feed"], h1', timeout=15000)
         except Exception:
             pass
-        links = []
+        links, cards = [], {}
         if b.page.query_selector('div[role="feed"]'):
             stale = 0
             while len(links) < limit and stale < 4:
                 if b.ctx and b.ctx.cancelled():
                     break
                 before = len(links)
-                for a in b.page.query_selector_all('div[role="feed"] a[href*="/maps/place/"]'):
-                    h = a.get_attribute("href")
+                try:   # one call for all cards: link, name and the card's text (it shows the business type)
+                    found = b.page.evaluate("""() => [...document.querySelectorAll('div[role="feed"] a[href*="/maps/place/"]')]
+                        .map(a => { const c = a.closest('[role="article"]') || a.parentElement;
+                                    return [a.href, a.getAttribute('aria-label') || '',
+                                            c ? [...c.querySelectorAll('div, span')].filter(e => !e.children.length)
+                                                  .map(e => e.textContent.trim()).filter(Boolean).join(' | ') : '']; })""")
+                except Exception:
+                    found = [[a.get_attribute("href"), a.get_attribute("aria-label") or "", ""]
+                             for a in b.page.query_selector_all('div[role="feed"] a[href*="/maps/place/"]')]
+                for h, nm, txt in found:
                     h = urljoin(b.page.url, h) if h else None
                     if h and h not in links:
                         links.append(h)
+                        cards[h] = (nm, txt)
                 end = b.page.query_selector("text=/reached the end of the list/i")
                 if end:
                     break
@@ -226,13 +236,33 @@ class GoogleMaps:
         deep = b.cfg.get("maps_open_each_place", True)
         if not deep:
             return self.parse_list(b.html(), b.page.url)[:limit]
-        for i, h in enumerate(links):
+        # Skip what needs no opening: places already in your list, and places whose card shows another trade
+        todo, known, other = [], 0, []
+        for h in links:
+            nm, txt = cards.get(h, ("", ""))
+            lid = b.ctx.known_place(h) if b.ctx and hasattr(b.ctx, "known_place") else None
+            if lid:
+                b.ctx.found_again(lid)
+                known += 1
+                continue
+            cat = relevance.card_category(txt, nm)
+            if cat and relevance.judge(nm, cat)[0] == "not":
+                other.append(f"{nm} ({cat})")
+                continue
+            todo.append(h)
+        if known or other:
+            b.log(f"  skipped {known} already in your list" + (f", {len(other)} not food businesses: "
+                  + "; ".join(other[:6]) + ("…" if len(other) > 6 else "") if other else ""))
+        for i, h in enumerate(todo):
             if b.ctx and b.ctx.cancelled():
                 break
-            if not b.goto(h):
+            if not b.goto(h, idle=False):
                 continue
             try:
                 b.page.wait_for_selector("h1", timeout=10000)
+                # phone / address arrive a moment after the name; wait for them, not for the whole page
+                b.page.wait_for_selector('[data-item-id^="phone:tel:"], [data-item-id="address"]', timeout=3000)
+                b.page.wait_for_timeout(400)
             except Exception:
                 pass
             rec = self.parse_place(b.html(), h)
@@ -242,7 +272,7 @@ class GoogleMaps:
                 out.append(rec)
                 if b.ctx:
                     b.ctx.emit(_to_lead(rec, self.key, keyword, *b.hint(city)))
-            b.pause(1.2, 2.8)
+            b.pause(0.8, 1.8)
         return []  # leads were emitted one by one
 
     def parse_capture(self, html, url):

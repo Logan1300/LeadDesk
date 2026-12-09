@@ -426,7 +426,8 @@ routes.home = async () => {
         ${ic('laptop')}</div>
       ${j ? `<div class="job"><div class="row"><div class="grow what ell">${esc(j.summary)}</div><a href="#/job/${j.id}" style="color:inherit;opacity:.8" class="small">Details</a></div>
         <div class="bar"><i style="width:${pct ?? 5}%"></i></div>
-        <div class="meta">${esc(j.message || 'Working…')}${pct != null ? ` · ${pct}%` : ''} · ${fmtN(j.added)} new so far</div>
+        <div class="meta">${esc(j.message || 'Working…')}${pct != null ? ` · ${j.progress}/${j.total} searches (${pct}%)` : ''} · ${fmtN(j.added)} new so far</div>
+        <div class="row" style="margin-top:8px;gap:8px"><a class="btn sm grow" href="#/leads?session=${j.id}">See its leads</a><button class="btn sm red grow" id="h-stop" data-j="${j.id}">Stop</button></div>
         ${j.status === 'paused' ? `<div class="needs">✋ A website is asking “are you human?”. Solve it in the browser window on the laptop.</div>` : ''}</div>`
       : `<div class="job meta">${s.queued ? `${s.queued} search${s.queued > 1 ? 'es' : ''} waiting to start.` : `No search running. ${fmtN(s.total_leads)} leads in your list.`}</div>`}
       ${b && !b.plugged && b.percent <= 25 ? `<div class="needs">🔋 Battery ${b.percent}% — plug the laptop in to keep LeadDesk reachable.</div>` : ''}
@@ -449,6 +450,7 @@ routes.home = async () => {
     <a class="btn block" style="margin-top:16px" href="#/add">${ic('plus', 'sm')} Add a lead</a>`);
     if (!changed) return;
     if ($('#h-recent')) bindLeadRows($('#h-recent'));
+    if ($('#h-stop')) $('#h-stop').onclick = () => stopSearch($('#h-stop').dataset.j, draw);
     $$('[data-go]').forEach(d => d.onclick = () => go(d.dataset.go));
     if ($('#h-email')) $('#h-email').onchange = async e => {
       const on = e.target.checked;
@@ -462,6 +464,11 @@ routes.home = async () => {
   let tick = 0;
   every(5000, async () => { tick++; if ((location.hash === '' || location.hash.startsWith('#/home')) && (S.homeLive || tick % 6 === 0)) { try { await draw(); } catch (e) { } } });
 };
+async function stopSearch(id, after) {
+  if (!(await confirmSheet('Stop this search?', 'Leads found so far are kept. You can resume it later and it skips the searches already done.', 'Stop search', 'red'))) return;
+  try { await api(`/api/jobs/${id}/cancel`, { body: {} }); toast('Stopping on your laptop…'); } catch (e) { return; }
+  if (after) after();
+}
 async function hotLeads() {
   try { return (await api('/api/leads?sort=score&dir=desc&per_page=5&stage=New,Contacted,Follow-up,Interested&grade=A,B', { quiet: true })).rows || []; }
   catch (e) { return []; }
@@ -518,6 +525,7 @@ routes.find = async () => {
   if (F.area === undefined) F.area = F.state ? 's:' + F.state : '';
   const m = $('#main');
   m.innerHTML = `
+    <div id="f-live"></div>
     <div id="f-saved"></div>
     <div class="step"><span class="n">1</span><h2 class="grow">What to look for</h2><button class="btn sm ghost" id="kw-all">All</button><button class="btn sm ghost" id="kw-top">Top 10</button></div>
     <div class="pickline"><span id="kwn" class="grow ell"></span><button class="linkbtn" id="kw-clear">Clear</button></div>
@@ -740,6 +748,19 @@ routes.find = async () => {
     catch (e) { $('#f-go').disabled = false; }
   };
   drawAll();
+  // the search running on the laptop right now: progress + Stop, refreshed every 5 s
+  const live = async () => {
+    let st; try { st = await api('/api/m/status', { quiet: true, cache: false }); } catch (e) { return; }
+    const j = st.job, box = $('#f-live'); if (!box) return;
+    const pct = j && j.total ? Math.round(j.progress / j.total * 100) : 0;
+    paint(box, j ? `<div class="card" style="margin-bottom:10px"><div class="row"><div class="grow"><b>Running now</b><div class="small muted ell">${esc(j.summary)}</div></div><a class="small" href="#/job/${j.id}">Details</a></div>
+      <div class="bar" style="margin-top:8px"><i style="width:${Math.max(4, pct)}%"></i></div>
+      <div class="small muted" style="margin-top:4px">${esc(j.message || 'Working…')} · ${j.progress}/${j.total} (${pct}%) · ${fmtN(j.added)} new</div>
+      <div class="row" style="margin-top:8px;gap:8px"><a class="btn sm grow" href="#/leads?session=${j.id}">See its leads</a><button class="btn sm red grow" id="fl-stop">Stop</button></div></div>`
+      : (st.queued ? `<div class="notice small">${st.queued} search${st.queued > 1 ? 'es' : ''} waiting to start on the laptop.</div>` : ''));
+    if ($('#fl-stop')) $('#fl-stop').onclick = () => stopSearch(j.id, live);
+  };
+  live(); every(5000, live);
   // the fresh list from the laptop (new keywords/cities, ticks for searches already done)
   if (cached) fresh.then(n => {
     if (!n || n._stale || !location.hash.startsWith('#/find')) return;
@@ -831,6 +852,7 @@ routes.job = async ([id]) => {
         ${j.status === 'paused' ? `<div class="notice warn" style="margin:12px 0 0">✋ A website is asking “are you human?”. Solve it in the browser window on the laptop — the search waits up to 4 minutes.</div>` : ''}
         <div class="stats" style="margin-top:12px;grid-template-columns:repeat(3,1fr)"><div><b>${fmtN(j.found)}</b><span>found</span></div><div><b>${fmtN(j.added)}</b><span>new</span></div><div><b>${fmtN(j.merged)}</b><span>updated</span></div></div>
         ${live ? `<button class="btn red block" style="margin-top:12px" id="j-cancel">Stop this search</button>` : ''}
+        ${j.type === 'scrape' && j.added ? `<a class="btn block" style="margin-top:8px" href="#/leads?session=${j.id}">See all ${fmtN(j.added)} new leads from this search</a>` : ''}
         ${!live && j.type === 'scrape' && ['error', 'cancelled'].includes(j.status) && j.progress < j.total ? `<button class="btn pri block" style="margin-top:12px" id="j-resume">Resume — skip finished searches</button>` : ''}
       </div>
       ${r.leads.length ? `<div class="section-h"><h2>New leads</h2><span class="small muted">best first</span></div><div class="list">${r.leads.map(leadRow).join('')}</div>
@@ -848,7 +870,7 @@ routes.job = async ([id]) => {
 };
 
 // ================================================================== LEADS
-const L = Object.assign({ search: '', grade: '', stage: '', mobile: '', followup: '', starred: '', never: '', market: '', sort: 'score' }, LS.get('lq', {}));
+const L = Object.assign({ search: '', grade: '', stage: '', mobile: '', followup: '', starred: '', never: '', market: '', session: '', sessionName: '', sort: 'score' }, LS.get('lq', {}));
 function leadRow(l) {
   const due = l.next_followup_at && dt(l.next_followup_at) <= new Date(new Date().setHours(23, 59, 59));
   return `<div class="item" data-lead="${l.id}">${gradeBox(l)}<div class="grow"><div class="t ell">${l.starred ? '★ ' : ''}${esc(l.name)}</div>
@@ -867,9 +889,11 @@ function leadQuery(extra = {}) {
   if (L.starred) p.set('starred', '1');
   if (L.never) p.set('never_contacted', '1');
   if (L.market) p.set('market', L.market);
+  if (L.session) p.set(L.session[0] === 'a' ? 'again' : 'session', L.session.slice(1));
   return p.toString();
 }
 routes.leads = async (_, q) => {
+  if (q.session) Object.assign(L, { session: 's' + q.session, sessionName: 'Search #' + q.session, grade: '', stage: '', search: '' });
   if (q.grade) { Object.assign(L, { grade: q.grade, stage: '', mobile: '', followup: '', starred: '', never: '', search: '' }); if (q.new) L.sort = 'created'; }
   topbar('Leads', { right: `<button class="iconbtn" id="l-share" aria-label="Share as Excel">${ic('share')}</button><a class="iconbtn" href="#/add" aria-label="Add lead">${ic('plus')}</a>` });
   const stages = (S.meta && S.meta.stages) || [];
@@ -879,8 +903,21 @@ routes.leads = async (_, q) => {
     <div id="l-list"></div>`;
   const filters = [['grade', 'A', 'Grade A'], ['grade', 'A,B', 'A + B'], ['followup', '1', 'Follow-up due'], ['mobile', '1', 'Has mobile'], ['never', '1', 'Never contacted'], ['starred', '1', '★ Starred'], ['market', 'global', 'Abroad']];
   const drawF = () => {
-    $('#l-f').innerHTML = filters.map(([k, v, l]) => `<span class="chip ${L[k] === v ? 'on' : ''}" data-k="${k}" data-v="${v}">${l}</span>`).join('') +
+    $('#l-f').innerHTML = `<span class="chip ${L.session ? 'on' : ''}" id="l-sess">${L.session ? esc(L.sessionName) : 'All searches'} ▾</span>` + filters.map(([k, v, l]) => `<span class="chip ${L[k] === v ? 'on' : ''}" data-k="${k}" data-v="${v}">${l}</span>`).join('') +
       `<span class="chip ${L.stage ? 'on' : ''}" id="l-stage">${L.stage ? esc(L.stage) : 'Stage'} ▾</span>`;
+    $('#l-sess').onclick = async () => {
+      let r; try { r = await api('/api/sessions'); } catch (e) { return; }
+      const d = x => x ? new Date(x.replace(' ', 'T')).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '';
+      const items = [['', 'All leads till date', `${fmtN(r.total)} leads`]];
+      r.rows.filter(j => j.new || j.again).forEach(j => {
+        const g = ['A', 'B', 'C'].map(x => j.grades[x] ? `${x} ${j.grades[x]}` : '').filter(Boolean).join(' · ');
+        items.push(['s' + j.id, `Search #${j.id} · ${d(j.started_at || j.created_at)} — new`, `${fmtN(j.new)} new${g ? ' · ' + g : ''} · ${j.keywords} keyword${j.keywords > 1 ? 's' : ''}, ${j.places} place${j.places > 1 ? 's' : ''}`]);
+        if (j.again) items.push(['a' + j.id, `Search #${j.id} · ${d(j.started_at || j.created_at)} — found again`, `${fmtN(j.again)} already in your list`]);
+      });
+      sheet(`<h3>Which search?</h3><div class="list" style="margin-top:10px">${items.map(([v, t, sub]) => `<div class="item" data-ss="${v}" data-n="${esc(t)}"><div class="grow"><div class="t">${esc(t)}</div><div class="s">${esc(sub)}</div></div>${L.session === v ? ic('check') : ''}</div>`).join('')}</div>`, sh => {
+        $$('[data-ss]', sh).forEach(it => it.onclick = () => { L.session = it.dataset.ss; L.sessionName = it.dataset.n.replace(/ · .*— /, ' · '); closeSheet(); drawF(); load(true); });
+      });
+    };
     $$('#l-f [data-k]').forEach(c => c.onclick = () => { const k = c.dataset.k; L[k] = L[k] === c.dataset.v ? '' : c.dataset.v; buzz(6); drawF(); load(true); });
     $('#l-stage').onclick = () => sheet(`<h3>Stage</h3><div class="list" style="margin-top:10px">${['', ...stages].map(s => `<div class="item" data-s="${esc(s)}"><div class="grow t">${s ? esc(s) : 'Any stage'}</div>${L.stage === s ? ic('check') : ''}</div>`).join('')}</div>`, sh => {
       $$('[data-s]', sh).forEach(it => it.onclick = () => { L.stage = it.dataset.s; closeSheet(); drawF(); load(true); });
@@ -964,11 +1001,14 @@ routes.lead = async ([id]) => {
     </dl>${l.notes ? `<div class="small" style="margin-top:10px;white-space:pre-wrap">${esc(l.notes)}</div>` : ''}</div>
     <div class="section-h"><h2>History</h2><span class="small faint">${acts.length}</span></div>
     <div class="card"><div class="tl">${acts.slice(0, 40).map(a => `<div class="ev ${esc(a.type)}"><b>${esc(actLabel(a))}</b> <span class="faint small">${ago(a.created_at)}</span>${a.subject ? `<div class="small">${esc(a.subject)}</div>` : ''}${a.body ? `<div class="small muted" style="white-space:pre-wrap">${esc(a.body.slice(0, 400))}</div>` : ''}</div>`).join('') || '<div class="small faint">Nothing yet — your calls and messages will show here.</div>'}</div></div>
+    ${(() => { const f = (l.score_breakdown || []).find(x => x[2] === 'flag' && /hing buyer|Unclear|Probably/i.test(x[0])); return f ? `<div class="card" style="margin-top:12px"><div class="small">${esc(f[0])}</div>
+      <div class="row" style="margin-top:8px;gap:8px"><span class="small muted grow">Hing buyer?</span>${[['', 'Auto'], ['1', 'Yes'], ['0', 'No']].map(([v, t]) => `<button class="btn sm ${String(l.relevant ?? '') === v ? 'pri' : ''}" data-rel="${v}">${t}</button>`).join('')}</div></div>` : ''; })()}
     <details class="fold card" style="margin-top:12px"><summary>Why score ${l.score}?</summary><div class="why" style="margin-top:8px"><ul>${(l.score_breakdown || []).map(x => `<li><span>${esc(x[0])}</span><b class="${x[1] < 0 ? 'neg' : 'pos'} num">${x[1] > 0 ? '+' : ''}${x[1]}</b></li>`).join('')}</ul></div></details>
     <div class="row" style="margin-top:12px">${!l.enriched_at && l.website ? `<button class="btn grow" id="ld-enrich">Find emails on website</button>` : ''}${(l.country || 'India') === 'India' ? `<button class="btn grow" id="ld-xc">Cross-check on IndiaMART</button>` : ''}</div>`;
   if (l.phone) $('#ld-call').onclick = () => callLead(l);
   if (l.wa) $('#ld-wa').onclick = () => whatsappSheet(l);
   if (l.email) $('#ld-mail').onclick = () => emailSheet(l);
+  $$('[data-rel]').forEach(bt => bt.onclick = async () => { const v = bt.dataset.rel; await api(`/api/leads/${l.id}`, { method: 'PATCH', body: { relevant: v === '' ? null : +v } }); toast(v === '0' ? 'Marked not a buyer — grade D' : 'Saved'); routes.lead([l.id]); });
   $('#ld-star').onclick = async () => { await api('/api/leads/bulk', { body: { ids: [l.id], action: 'star', value: l.starred ? 0 : 1 } }); buzz(); route(); };
   $('#ld-stage').onclick = () => stageSheet(l);
   $('#ld-task').onclick = () => taskSheet(l);

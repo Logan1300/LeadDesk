@@ -146,6 +146,13 @@ CREATE INDEX IF NOT EXISTS ix_remote_log_at ON remote_log(at);
 CREATE TABLE IF NOT EXISTS remote_requests (
     rid TEXT PRIMARY KEY, device_id INTEGER, at TEXT, status INTEGER, body TEXT
 );
+CREATE TABLE IF NOT EXISTS seen_places (           -- Google Maps places already in the list: not opened again
+    place TEXT PRIMARY KEY, lead_id INTEGER, at TEXT
+);
+CREATE TABLE IF NOT EXISTS lead_jobs (             -- which search session found each lead (new) or found it again
+    lead_id INTEGER, job_id INTEGER, how TEXT, at TEXT, PRIMARY KEY (lead_id, job_id)
+);
+CREATE INDEX IF NOT EXISTS ix_lead_jobs_job ON lead_jobs(job_id);
 CREATE TABLE IF NOT EXISTS sheets (                -- printed call sheets, so results can be typed back in
     id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, caller TEXT DEFAULT '', kind TEXT DEFAULT '',
     fmt TEXT DEFAULT '', lang TEXT DEFAULT '', lead_ids TEXT DEFAULT '[]', entered_at TEXT
@@ -179,7 +186,8 @@ def conn():
 MIGRATIONS = {
     "leads": [("country", "TEXT"), ("ratings", "TEXT DEFAULT '{}'"), ("rep_score", "INTEGER DEFAULT 0"),
               ("crosschecked_at", "TEXT"), ("plan_status", "TEXT DEFAULT ''"),
-              ("plan_grade", "TEXT"), ("plan_started_at", "TEXT"), ("weekly_off", "INTEGER")],
+              ("plan_grade", "TEXT"), ("plan_started_at", "TEXT"), ("weekly_off", "INTEGER"),
+              ("first_job_id", "INTEGER"), ("relevant", "INTEGER"), ("relevance", "TEXT")],
     "keywords": [("market", "TEXT DEFAULT 'india'")],
     "templates": [("market", "TEXT DEFAULT ''")],
 }
