@@ -136,7 +136,7 @@ gate for remote use, and protection of the laptop app against requests from othe
 **4.1:** phone access without a domain (free workers.dev address, set up in one go), and the local AI now detects your
 graphics card (e.g. GTX 1650), recommends a model that fits it and has a speed test.
 **4.2:** phone access with **no card** (no Zero Trust needed), and step-by-step Ollama setup below.
-**4.3.1: new app icon** (phone, laptop tab and a `LeadDesk` shortcut in the app folder, made by `start.bat`).
+**4.3.1: new app icon** (phone, laptop tab and a `LeadDesk` shortcut in the app folder, made by `start.bat`); the phone's **Stop** button works again, and **Pick All** no longer looks already picked.
 **4.3.0: new look, following Apple's design guide.** Phone: big titles, floating tab bar that shrinks while you scroll
 (tap it again to jump to the top), sheets you can swipe down, side bar when the phone is turned sideways, dark mode.
 Laptop: floating sidebar (icons only in narrow windows), quieter tables, Ctrl+F jumps to search, Ctrl+, opens
