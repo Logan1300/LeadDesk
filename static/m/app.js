@@ -174,6 +174,24 @@ function sheet(html, onOpen) {
   return sh;
 }
 addEventListener('keydown', e => { if (e.key === 'Escape' && $('#sheet') && $('#sheet').classList.contains('on')) closeSheet(); });
+// Text is selected only by pressing and holding. Some phones (e.g. Chrome's "Touch to Search") select the word
+// you tap; a quick tap (< 0.45 s, barely moved) clears any selection that appears right after it.
+(() => {
+  let down = 0, x = 0, y = 0, lastTap = 0;
+  addEventListener('pointerdown', e => { down = Date.now(); x = e.clientX; y = e.clientY; }, { passive: true, capture: true });
+  addEventListener('pointerup', e => {
+    if (Date.now() - down < 450 && Math.abs(e.clientX - x) < 10 && Math.abs(e.clientY - y) < 10) {
+      lastTap = Date.now();
+      if (!e.target.closest('input, textarea, select, [contenteditable]')) setTimeout(clearTapSel, 0);
+    }
+  }, { passive: true, capture: true });
+  function clearTapSel() {
+    const s = getSelection(), a = document.activeElement;
+    if (!s || s.isCollapsed || (a && a.matches('input, textarea, [contenteditable]'))) return;
+    s.removeAllRanges();
+  }
+  document.addEventListener('selectionchange', () => { if (Date.now() - lastTap < 800) clearTapSel(); });
+})();
 function closeSheet() { $('#sheet').classList.remove('on'); $('#scrim').classList.remove('on'); document.body.style.overflow = ''; S.sheetClose && S.sheetClose(); S.sheetClose = null;
   if (S.sheetFrom && S.sheetFrom.focus && document.contains(S.sheetFrom)) S.sheetFrom.focus({ preventScroll: true }); S.sheetFrom = null; }
 const confirmSheet = (title, text, label = 'Confirm', cls = 'pri') => new Promise(res => {

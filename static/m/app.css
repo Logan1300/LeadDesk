@@ -421,3 +421,7 @@ body.loading::before { content: ""; position: fixed; top: 0; left: 0; right: 0; 
 img.logo { object-fit: cover; }
 /* Pick All / Unpick All: an action, so it stays an unfilled button — never coloured like a picked chip */
 .btn.pick { background: transparent; box-shadow: inset 0 0 0 1px var(--separator); color: var(--accent); }
+/* rows, cards and chips you tap are buttons: tapping or holding them never selects their text (iOS lists behave the same);
+   other text (lead details, notes, addresses) can still be selected by pressing and holding */
+.item, [data-lead], .chip, .btn, .stage, #nav, #top h1, .seg, .tabs, label { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.lead-sub, .notes, .kv, .tl, .card p { -webkit-user-select: text; user-select: text; }

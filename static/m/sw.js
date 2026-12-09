@@ -1,6 +1,6 @@
 /* LeadDesk phone app service worker: opens offline, and shows alerts sent by your laptop. */
-const VERSION = 'ld-m-4.3.1';
-const SHELL = ['/m/', '/m/app.js', '/m/app.css', '/m/manifest.webmanifest', '/m/icons/icon-192.png', '/m/icons/icon.svg', '/m/icons/maskable-192.png', '/m/icons/badge-96.png'];
+const VERSION = 'ld-m-4.3.2';
+const SHELL = ['/m/', '/m/app.js', '/m/app.css', '/m/manifest.webmanifest', '/m/icons/icon-192.png', '/m/icons/maskable-192.png', '/m/icons/badge-96.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL).catch(() => { })).then(() => self.skipWaiting()));
