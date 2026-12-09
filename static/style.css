@@ -59,7 +59,7 @@ svg.si{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;str
   box-shadow:0 4px 20px rgba(0,0,0,.06),inset 0 1px 0 rgba(255,255,255,.5),inset 0 0 0 .5px var(--separator)}
 @media (prefers-color-scheme: dark){#side{box-shadow:0 4px 20px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.07),inset 0 0 0 .5px var(--separator)}}
 .brand{display:flex;align-items:center;gap:10px;padding:6px 8px 18px}
-.brand .logo{width:34px;height:34px;border-radius:9px;background:linear-gradient(160deg,#F2802E,#C2410C);display:grid;place-items:center;color:#fff;font:700 17px/1 var(--font-display);box-shadow:0 2px 8px rgba(194,65,12,.3)}
+.brand .logo{width:34px;height:34px;border-radius:9px;background:#C2410C;display:grid;place-items:center;color:#fff;font:700 17px/1 var(--font-display);box-shadow:0 2px 8px rgba(194,65,12,.3)}
 .brand b{display:block;color:var(--label);font:700 15px/1.2 var(--font-display);letter-spacing:-.24px} .brand small{color:var(--label-2);font-size:12px}
 #nav a{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:8px;color:var(--label);margin:1px 0;font-size:13.5px}
 #nav a:hover{background:var(--fill-4);text-decoration:none}
@@ -366,3 +366,4 @@ table.entry td { vertical-align: top; }
   #nav a .cnt{position:absolute;top:2px;right:2px;font-size:10px;padding:0 5px;line-height:15px}
   #main{padding:0 18px 60px}
 }
+img.logo{object-fit:cover}

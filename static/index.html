@@ -4,13 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LeadDesk</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23c2410c'/><text x='16' y='22' font-size='17' text-anchor='middle' fill='white' font-family='Arial' font-weight='bold'>L</text></svg>">
+<link rel="icon" href="/static/icons/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/static/icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/static/icons/apple-180.png">
+<link rel="manifest" href="/static/manifest.webmanifest">
+<meta name="theme-color" content="#F5F5F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#161618" media="(prefers-color-scheme: dark)">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <div id="app">
   <aside id="side">
-    <div class="brand"><div class="logo">L</div><div><b>LeadDesk</b><small id="brand-co">Lead engine</small></div></div>
+    <div class="brand"><img class="logo" src="/static/icons/icon-master.svg" alt="" width="34" height="34"><div><b>LeadDesk</b><small id="brand-co">Lead engine</small></div></div>
     <nav id="nav">
       <a href="#/dashboard" data-r="dashboard" title="Dashboard"><span class="ic"><svg class="si" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z"/></svg></span>Dashboard</a>
       <a href="#/find" data-r="find" title="Find Leads"><span class="ic"><svg class="si" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14zM20 20l-4-4"/></svg></span>Find Leads <span class="cnt" id="nav-jobs" hidden></span></a>

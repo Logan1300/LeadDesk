@@ -178,8 +178,8 @@ function closeSheet() { $('#sheet').classList.remove('on'); $('#scrim').classLis
   if (S.sheetFrom && S.sheetFrom.focus && document.contains(S.sheetFrom)) S.sheetFrom.focus({ preventScroll: true }); S.sheetFrom = null; }
 const confirmSheet = (title, text, label = 'Confirm', cls = 'pri') => new Promise(res => {
   sheet(`<h3>${title}</h3><p class="muted">${text}</p><div class="row" style="margin-top:16px"><button class="btn grow" id="cf-no">Cancel</button><button class="btn ${cls} grow" id="cf-yes">${label}</button></div>`, sh => {
-    $('#cf-no', sh).onclick = () => { closeSheet(); res(false); };
-    $('#cf-yes', sh).onclick = () => { closeSheet(); res(true); };
+    $('#cf-no', sh).onclick = () => { S.sheetClose = null; closeSheet(); res(false); };
+    $('#cf-yes', sh).onclick = () => { S.sheetClose = null; closeSheet(); res(true); };
     S.sheetClose = () => res(false);
   });
 });
@@ -304,7 +304,7 @@ function renderPair(code = '') {
   document.body.classList.add('nonav');
   const iosNotInstalled = isIOS && !standalone();
   $('#main').innerHTML = `<div class="center-screen" style="min-height:auto;padding-top:calc(var(--safe-t) + 40px)">
-    <div class="logo">L</div>
+    <img class="logo" src="/m/icons/maskable-192.png" alt="" width="64" height="64">
     <h1>Connect to Your Laptop</h1>
     <p class="muted">On the laptop open <b>LeadDesk → Settings → Phone app</b> and tap <b>Pair a phone</b>. Scan the QR code with this phone's camera, or type the 8-letter code here.</p>
     ${iosNotInstalled ? `<div class="notice info">${ic('share')}<div><b>iPhone:</b> first tap the Share button in Safari and choose <b>Add to Home Screen</b>. Open LeadDesk from the new icon, then pair inside the app — notifications only work there.</div></div>` : ''}
@@ -469,7 +469,7 @@ routes.home = async () => {
     $$('[data-go]').forEach(d => d.onclick = () => go(d.dataset.go));
     if ($('#h-email')) $('#h-email').onchange = async e => {
       const on = e.target.checked;
-      if (on && !(await confirmSheet('Start sending emails?', `Up to ${s.email.limit} emails today will go out from your mailbox to leads in active sequences, at a human pace.`, 'Start sending'))) { e.target.checked = false; return; }
+      if (on && !(await confirmSheet('Start sending emails?', `Up to ${s.email.limit} emails today will go out from your mailbox to leads in active sequences, at a human pace.`, 'Start Sending'))) { e.target.checked = false; return; }
       try { await api('/api/m/email_sending', { body: { on } }); toast(on ? 'Email sending is on' : 'Email sending paused'); } catch (x) { e.target.checked = !on; }
     };
     bindPushPrompt();
@@ -480,7 +480,7 @@ routes.home = async () => {
   every(5000, async () => { tick++; if ((location.hash === '' || location.hash.startsWith('#/home')) && (S.homeLive || tick % 6 === 0)) { try { await draw(); } catch (e) { } } });
 };
 async function stopSearch(id, after) {
-  if (!(await confirmSheet('Stop this search?', 'Leads found so far are kept. You can resume it later and it skips the searches already done.', 'Stop search', 'red'))) return;
+  if (!(await confirmSheet('Stop this search?', 'Leads found so far are kept. You can resume it later and it skips the searches already done.', 'Stop Search', 'red'))) return;
   try { await api(`/api/jobs/${id}/cancel`, { body: {} }); toast('Stopping on your laptop…'); } catch (e) { return; }
   if (after) after();
 }
@@ -595,7 +595,7 @@ routes.find = async () => {
     const b = det.querySelector('.badge'), btn = det.querySelector('[data-gall]');
     const all = det.querySelectorAll('[data-k]').length, sel = det.querySelectorAll('[data-k].on').length;
     if (b) { b.textContent = (sel ? sel + ' / ' : '') + all; b.classList.toggle('on', !!sel); }
-    if (btn) { btn.textContent = sel === all ? 'Unpick all' : 'Pick all ' + all; btn.classList.toggle('pri', sel !== all); }
+    if (btn) btn.textContent = sel === all ? 'Unpick All' : 'Pick All ' + all;
   };
   const drawKw = () => {
     F.keywords = F.keywords.filter(k => { const row = o.keywords.find(x => x.keyword === k); return !row || kwOk(row); });
@@ -609,7 +609,7 @@ routes.find = async () => {
     let html = Object.keys(groups).sort((a, b) => order.indexOf(a) - order.indexOf(b)).map(g => {
       const sel = groups[g].filter(k => F.keywords.includes(k.keyword)).length;
       return `<details class="kwgroup" data-g="${esc(g)}" ${q || openNow.has(g) ? 'open' : ''}><summary><span class="grow">${esc(segLabel(g))}</span><span class="badge ${sel ? 'on' : ''}">${sel ? sel + ' / ' : ''}${groups[g].length}</span></summary>
-        <div class="chips"><button class="btn sm ${sel === groups[g].length ? '' : 'pri'}" data-gall="${esc(g)}">${sel === groups[g].length ? 'Unpick all' : 'Pick all ' + groups[g].length}</button>${groups[g].map(k => `<span class="chip ${F.keywords.includes(k.keyword) ? 'on' : ''} ${k.last_run_at ? 'done' : ''}" data-k="${esc(k.keyword)}">${esc(k.keyword)}</span>`).join('')}</div></details>`;
+        <div class="chips"><button class="btn sm pick" data-gall="${esc(g)}">${sel === groups[g].length ? 'Unpick All' : 'Pick All ' + groups[g].length}</button>${groups[g].map(k => `<span class="chip ${F.keywords.includes(k.keyword) ? 'on' : ''} ${k.last_run_at ? 'done' : ''}" data-k="${esc(k.keyword)}">${esc(k.keyword)}</span>`).join('')}</div></details>`;
     }).join('');
     if (q && !o.keywords.some(k => k.keyword === q)) html = `<div class="kwgroup"><button class="btn sm pri" id="kw-add">${ic('plus', 'sm')} Add “${esc(q)}” as a new keyword</button></div>` + html;
     $('#kw-groups').innerHTML = html || '<div class="empty small">No keywords match.</div>';
@@ -656,9 +656,9 @@ routes.find = async () => {
   const drawBar = () => {
     const rows = areaRows(), allOn = rows.length && rows.every(picked);
     const big = rows.filter(c => c.tier <= 2).length;
-    let h = rows.length ? `<button class="btn sm ${allOn ? '' : 'pri'}" data-a="all">${allOn ? 'Unpick these ' + rows.length : 'Pick all ' + rows.length}</button>` : '';
+    let h = rows.length ? `<button class="btn sm pick" data-a="all">${allOn ? 'Unpick These ' + rows.length : 'Pick All ' + rows.length}</button>` : '';
     if ((F.area || '').startsWith('s:') && !allOn) {
-      if (big && big < rows.length) h += `<button class="btn sm" data-a="big">${big} big cities</button>`;
+      if (big && big < rows.length) h += `<button class="btn sm" data-a="big">${big} Big Cities</button>`;
       if (rows.length > 25) h += `<button class="btn sm" data-a="top25">Top 25</button>`;
     }
     $('#f-areabar').innerHTML = h;
@@ -876,7 +876,7 @@ routes.job = async ([id]) => {
     if (!changed) return live;
     bindLeadRows($('#main'));
     if ($('#j-resume')) $('#j-resume').onclick = async () => { const r = await api(`/api/jobs/${id}/resume`, { body: {} }); toast('Resuming on your laptop'); go('#/job/' + r.id); };
-    if ($('#j-cancel')) $('#j-cancel').onclick = async () => { if (await confirmSheet('Stop this search?', 'Leads found so far are kept.', 'Stop search', 'red')) { await api(`/api/jobs/${id}/cancel`, { body: {} }); draw(); } };
+    if ($('#j-cancel')) $('#j-cancel').onclick = async () => { if (await confirmSheet('Stop this search?', 'Leads found so far are kept.', 'Stop Search', 'red')) { await api(`/api/jobs/${id}/cancel`, { body: {} }); draw(); } };
     if ($('#j-call')) $('#j-call').onclick = () => startSession(r.leads.filter(l => l.phone).map(l => l.id), 'New leads from this search');
     if ($('#j-share')) $('#j-share').onclick = () => shareExcel(`ids=${r.leads.map(l => l.id).join(',')}`, 'new-leads');
     return live;
@@ -1355,7 +1355,7 @@ routes.more = async () => {
   $('#mo-voice').onclick = () => { LS.set('voiceLang', LS.get('voiceLang', 'en-IN') === 'hi-IN' ? 'en-IN' : 'hi-IN'); routes.more(); };
   if ($('#mo-install')) $('#mo-install').onclick = installHelp;
   $('#mo-out').onclick = async () => {
-    if (!(await confirmSheet('Sign out this phone?', 'To use LeadDesk here again you will need to pair it from the laptop.', 'Sign out', 'red'))) return;
+    if (!(await confirmSheet('Sign out this phone?', 'To use LeadDesk here again you will need to pair it from the laptop.', 'Sign Out', 'red'))) return;
     try { await disablePush(); await api('/api/m/logout', { body: {} }); } catch (e) { }
     signOutLocal();
   };

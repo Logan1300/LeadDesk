@@ -35,5 +35,8 @@ if errorlevel 1 (
   copy /y requirements.txt ".venv\req_installed.txt" >nul
 )
 
+rem ---- a "LeadDesk" shortcut with the app icon, in this folder (pin it to the taskbar or Start if you like) ----
+if not exist "LeadDesk.lnk" powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('%~dp0LeadDesk.lnk'); $s.TargetPath='%~dp0start.bat'; $s.WorkingDirectory='%~dp0'; $s.IconLocation='%~dp0static\icons\leaddesk.ico'; $s.Description='LeadDesk'; $s.Save()" >nul 2>nul
+
 ".venv\Scripts\python.exe" app.py
 pause
